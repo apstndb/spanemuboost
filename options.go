@@ -334,8 +334,7 @@ func DisableBackendGuardrails() Option {
 // the recommended Omni defaults from [RecommendedOmniClientConfig], including
 // DisableNativeMetrics and IsExperimentalHost, overriding those two fields even
 // when they were set explicitly in the provided config. DisableBackendGuardrails
-// keeps the provided config untouched. [RecommendedOmniClientConfig] remains the
-// recommended base for external Go clients.
+// keeps the provided config untouched.
 func WithClientConfig(config spanner.ClientConfig) Option {
 	return func(opts *emulatorOptions) error {
 		opts.clientConfig = &config

@@ -27,7 +27,7 @@ const (
 	// such a lock would be process-local and surprising for callers that
 	// intentionally provision multiple independent runtimes.
 	//
-	// Use [RecommendedOmniClientConfig] for external Go clients.
+	// See [RecommendedOmniClientConfig] for version-specific Go client guidance.
 	BackendOmni Backend = "omni"
 )
 

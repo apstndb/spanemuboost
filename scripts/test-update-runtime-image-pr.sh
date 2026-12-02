@@ -75,7 +75,13 @@ cat > "$tmp/report.json" <<'JSON'
 {"images":{"DefaultEmulatorImage":{"current_image":"e:1","image":"e:2","update_available":true},"DefaultOmniImage":{"current_image":"o:1","image":"o:1","update_available":false},"LatestLTSOmniImage":{"current_image":"l:1","image":"l:1","update_available":false}}}
 JSON
 assert_no_call() {
- if grep -Eq "$1" "$tmp/calls"; then echo "Unexpected API call: $1" >&2; exit 1; fi
+ if grep -Eq -e "$1" "$tmp/calls"; then
+   echo "Unexpected API call: $1" >&2
+   exit 1
+ else
+   local status=$?
+   if [[ $status -ne 1 ]]; then exit "$status"; fi
+ fi
 }
 run_update() {
  git checkout -q main
@@ -158,10 +164,8 @@ git push -q origin HEAD
 jq '.images.DefaultEmulatorImage.image="e:4.1"' "$tmp/report.json" > "$tmp/new.json"; mv "$tmp/new.json" "$tmp/report.json"
 run_update
 grep -q -- '--method PATCH' "$tmp/calls"
-if git show "origin/$branch:images_generated.go" | grep -q 'unsafe-fixture'; then
-  echo 'Untrusted directive survived regeneration' >&2
-  exit 1
-fi
+git show "origin/$branch:runtime-images.json" | jq -c . > "$tmp/expected-generated"
+git show "origin/$branch:images_generated.go" | cmp - "$tmp/expected-generated"
 # Even an unchanged candidate marker cannot authorize manual branch changes.
 git checkout -q "$branch"
 printf 'manual work\n' > human.txt;git add human.txt;git commit -qm human;git push -q origin HEAD

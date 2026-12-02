@@ -117,7 +117,7 @@ runtime with `NewLazyRuntime(BackendOmni, ...)` when many cases are involved.
 | Experimental runtime | Omni support is newer than the emulator path and should be treated as integration-test-oriented |
 | Primary endpoint | The main Spanner gRPC endpoint is `15000`; the console remains separate |
 | Resource use | Each started Omni runtime owns one Spanner Omni container; plan for roughly 4 GiB of memory per concurrently running Omni container |
-| Recommended client config | Managed Omni clients force the `RecommendedOmniClientConfig()` transport defaults (`DisableNativeMetrics` and `IsExperimentalHost`) unless guardrails are disabled; the same helper remains the recommended base for external Go clients |
+| Recommended client config | With guardrails enabled, managed Omni clients apply `RecommendedOmniClientConfig()` (`DisableNativeMetrics` and `IsExperimentalHost`) with the v1.82.0 client. For external clients using v1.94.0 or later, see the [Omni Go guide](https://docs.cloud.google.com/spanner-omni/go) and the [package client version policy](https://pkg.go.dev/github.com/apstndb/spanemuboost#hdr-Spanner_Go_client_version_policy) |
 | Host and container prerequisites | Review the [Spanner Omni software requirements](https://docs.cloud.google.com/spanner-omni/system-requirements#software-requirements) before enabling Omni in local development or CI; see [Omni runtime environments](docs/omni-runtime-environments.md) for local Colima and Podman notes |
 | Guardrails | Known-invalid single-server Omni settings fail fast with human-readable errors; use `DisableBackendGuardrails()` only when testing a newer backend whose constraints may have changed |
 
