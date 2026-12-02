@@ -75,7 +75,9 @@ func (o *omniRuntime) ClientOptions() []option.ClientOption {
 }
 
 // RecommendedOmniClientConfig returns the recommended [spanner.ClientConfig]
-// for a Go Spanner data client connecting to the experimental Omni backend.
+// for a v1.82.0 Spanner data client connecting to the experimental Omni backend.
+// For external clients using v1.94.0 or later, see the package client version
+// policy for the Omni client type and endpoint transport settings.
 // The helper remains part of the backend-neutral API surface, but its
 // Omni-specific recommendations may evolve before v1.
 func RecommendedOmniClientConfig() spanner.ClientConfig {

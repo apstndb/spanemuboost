@@ -13,6 +13,28 @@
 // shared-runtime pattern is especially important for Omni because each started
 // Omni runtime owns one Spanner Omni container.
 //
+// # Spanner Go client version policy
+//
+// The package requires cloud.google.com/go/spanner v1.82.0 so that adding
+// experimental Omni support to a test suite preserves the option to use regular
+// sessions with the Emulator or in production. Go selects one version of the
+// Spanner client for the consuming module, even if only its tests import
+// spanemuboost.
+//
+// With v1.82.0, [RecommendedOmniClientConfig] sets IsExperimentalHost, which
+// enables multiplexed sessions for Omni. The managed Omni smoke tests cover
+// the minimum client version. A consuming module may select a newer version.
+// For external clients using v1.94.0
+// or later, follow the [Spanner Omni Go guide]: set Type to spanner.OMNI and
+// configure the transport for your endpoint. UsePlainText is appropriate for
+// the local plaintext container.
+//
+// Before raising the requirement, weigh the Omni client features needed
+// against support for multiplexed sessions on Emulator images and custom
+// endpoints used downstream. With v1.94.0, the data client always uses
+// multiplexed sessions. MinOpened and MaxOpened no longer size a session pool,
+// including for temporary bootstrap clients and downstream production clients.
+//
 // # Omni image selection
 //
 // [BackendOmni] defaults to [DefaultOmniImage]. Use
@@ -41,4 +63,6 @@
 // [WithContainerCustomizers] can override container commands when needed.
 // Image selection affects new containers only; attached endpoints and reopened
 // clients are unchanged.
+//
+// [Spanner Omni Go guide]: https://docs.cloud.google.com/spanner-omni/go
 package spanemuboost
