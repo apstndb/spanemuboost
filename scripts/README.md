@@ -91,7 +91,11 @@ lint CI.
 
 The auto-merge workflow checks the App author, managed branch and markers.
 The head must include current main and modify exactly runtime-images.json
-and images_generated.go. The workflow verifies four successful CI jobs at
+and images_generated.go. For each changed pin, the candidate must retain every
+OS/architecture/variant advertised by the current image. The gate reads index
+descriptors or, for a single manifest, the image config by digest. Removed
+platforms and inconclusive registry lookups hold the update for review.
+The workflow verifies four successful CI jobs at
 that head using the latest result of each job in the regular pull_request
 runs. It reserves native GitHub squash auto-merge at that exact SHA via
 Octo STS and publishes the required image policy status for the same SHA.

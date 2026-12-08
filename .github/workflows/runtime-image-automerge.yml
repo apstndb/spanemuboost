@@ -42,6 +42,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: jdx/mise-action@v5
+        if: github.event_name != 'pull_request_target'
+        with:
+          version: 2026.11.7
       - name: Verify the candidate and CI
         id: check
         env:
