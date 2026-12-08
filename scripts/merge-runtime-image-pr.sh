@@ -20,7 +20,7 @@ context=runtime-image-merge-policy
 target_url="$GITHUB_SERVER_URL/$repo/actions/runs/$GITHUB_RUN_ID"
 
 publish_status() {
-  gh api "repos/$repo/statuses/$1" --method POST -f context="$context" -f state=success \
+  gh api "repos/$repo/statuses/$1" --method POST -f context="$context" -f state="${3:-success}" \
     -f description="$2" -f target_url="$target_url" --silent
 }
 
@@ -64,7 +64,7 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
   skip 'managed PR awaits CI completion'
 fi
 plan=$(jq -ce --argjson repo_id "$repo_id" --argjson bot_id "$bot_id" --arg branch "$branch" --arg marker "$marker" '
-  select(.state=="open" and .draft==false and .mergeable==true
+  select(.state=="open"
     and .user.id==$bot_id and .user.type=="Bot" and ((.body//"") | contains($marker))
     and .base.repo.id==$repo_id and .head.repo.id==$repo_id
     and .base.ref=="main" and .head.ref==$branch and .changed_files==2)
@@ -87,13 +87,26 @@ fi
 # Compare immutable commits. An up-to-date head also prevents accepting a
 # pass obtained before main advanced.
 comparison=$(gh api "repos/$repo/compare/$base...$head")
-if ! jq -e --arg base "$base" '
-  .status=="ahead" and .merge_base_commit.sha==$base
-  and (.files | map(.filename) | sort)==["images_generated.go","runtime-images.json"]
+if ! jq -e '
+  (.files | map(.filename) | sort)==["images_generated.go","runtime-images.json"]
   and all(.files[]; .status=="modified")
 ' <<<"$comparison" >/dev/null; then
-  skip 'head is behind main or changes files outside the image update'
+  skip 'diff changes files outside the image update'
 fi
+
+# Inspect data at the two immutable Git commits using only tooling from main.
+# Run even for drafts so a manual recheck records why the update is held.
+pins() {
+  gh api "repos/$repo/contents/runtime-images.json?ref=$1" -H 'Accept: application/vnd.github.raw+json'
+}
+if ! old_pins=$(pins "$base") || ! new_pins=$(pins "$head") ||
+   ! bash "$(dirname "${BASH_SOURCE[0]}")/check-runtime-image-platforms.sh" "$old_pins" "$new_pins"; then
+  publish_status "$head" 'Held: platform coverage decreased or could not be verified' failure
+  skip 'runtime image platform check did not pass'
+fi
+jq -e '.draft==false and .mergeable==true' <<<"$pr" >/dev/null || skip 'PR is a draft or cannot merge'
+jq -e --arg base "$base" '.status=="ahead" and .merge_base_commit.sha==$base' \
+  <<<"$comparison" >/dev/null || skip 'head is behind main'
 
 check_workflow() {
   local workflow=$1 expected_jobs=$2 runs run id attempt jobs

@@ -84,14 +84,18 @@ func TestImageProvenanceFromInspectDistinguishesDigestKinds(t *testing.T) {
 	if got.ManifestDigest != "sha256:manifest" || got.IndexDigest != "" {
 		t.Fatalf("digests = index %q manifest %q", got.IndexDigest, got.ManifestDigest)
 	}
-	if got.ImageID == got.ManifestDigest {
-		t.Fatal("image ID was copied into the manifest digest")
-	}
 	if got.Platform != "linux/arm64" {
 		t.Fatalf("platform = %q", got.Platform)
 	}
 	if got.Source != ImageProvenanceContainerInspect || !got.ObservedByThisProcess {
 		t.Fatalf("source = %q observed = %t", got.Source, got.ObservedByThisProcess)
+	}
+
+	// A provider can report the same digest in both independent inspect fields.
+	manifest.Image = manifest.ImageManifestDescriptor.Digest.String()
+	got, ok = imageProvenanceFromInspect(manifest, "example:tag", observedAt)
+	if !ok || got.ImageID != "sha256:manifest" || got.ManifestDigest != got.ImageID || got.IndexDigest != "" {
+		t.Fatalf("equal image ID and manifest digest = %#v", got)
 	}
 
 	index := &dcontainer.InspectResponse{
@@ -221,9 +225,6 @@ func assertObservedRuntimeProvenance(t *testing.T, runtime Runtime, requested st
 	}
 	if prov.ImageID == "" && prov.ManifestDigest == "" && prov.IndexDigest == "" {
 		t.Fatal("observed image identity is empty")
-	}
-	if prov.ImageID != "" && (prov.ImageID == prov.ManifestDigest || prov.ImageID == prov.IndexDigest) {
-		t.Fatal("image ID was conflated with a digest")
 	}
 	if strings.TrimSpace(prov.Platform) == "" {
 		t.Fatal("platform is empty")
