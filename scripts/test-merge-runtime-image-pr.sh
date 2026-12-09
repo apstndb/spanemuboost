@@ -39,6 +39,16 @@ case "$2" in
       {sha:$head,message:(if $scenario=="ordinary" or $scenario=="ordinary-app" or $scenario=="unmarked" then "Topic"
        else "[spanemuboost-runtime-images:v1] Fixture" end)}
     ' ;;
+  repos/apstndb/spanemuboost/contents/*)
+    case "$2" in
+      *"ref=$BASE_SHA") tag=old ;;
+      *"ref=$HEAD_SHA") tag=new ;;
+      *) exit 7 ;;
+    esac
+    jq -n --arg tag "$tag" --arg scenario "$SCENARIO" '
+      {DefaultEmulatorImage:("registry.test/emulator:"+$tag),DefaultOmniImage:"registry.test/omni:stable",
+       LatestLTSOmniImage:("registry.test/omni:"+$tag)}
+      | if $scenario=="changed-repo" and $tag=="new" then .DefaultEmulatorImage="other.test/emulator:new" else . end' ;;
   repos/apstndb/spanemuboost/branches/main)
     if [[ "$SCENARIO" == no-required-gate ]]; then
       echo '{"protected":true,"protection":{"required_status_checks":{"contexts":[]}}}'
@@ -116,7 +126,12 @@ case "$2" in
     ' ;;
   repos/apstndb/spanemuboost/statuses/*)
     [[ "$GH_TOKEN" == fixture-status && "$2" == "repos/apstndb/spanemuboost/statuses/$HEAD_SHA" ]]
-    [[ "$*" == *context=runtime-image-merge-policy* && "$*" == *state=success* ]]
+    [[ "$*" == *context=runtime-image-merge-policy* ]]
+    if [[ "$*" == *state=failure* ]]; then
+      printf 'held\n' >>"$MERGE_FIXTURE/writes"
+      exit 0
+    fi
+    [[ "$*" == *state=success* ]]
     if [[ "$SCENARIO" != ordinary && "$SCENARIO" != ordinary-app && "$SCENARIO" != armed ]]; then
       [[ $(cat "$MERGE_FIXTURE/writes") == reserve ]]
     fi
@@ -124,7 +139,43 @@ case "$2" in
   *) exit 7 ;;
 esac
 STUB
-chmod +x "$fixture/gh"
+cat >"$fixture/crane" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  digest)
+    case "$2" in
+      registry.test/*:old) printf 'sha256:%064d\n' 1 ;;
+      registry.test/*:new) printf 'sha256:%064d\n' 2 ;;
+      *) exit 7 ;;
+    esac ;;
+  manifest)
+    [[ "$2" == registry.test/*@sha256:* ]]
+    platforms='[{"os":"linux","architecture":"arm64"},{"os":"linux","architecture":"amd64"}]'
+    if [[ "$2" == registry.test/omni@*2 ]]; then
+      case "$SCENARIO" in
+        platform-loss|config-failure|single-pass)
+          echo '{"mediaType":"application/vnd.docker.distribution.manifest.v2+json"}'
+          exit 0 ;;
+        registry-failure) exit 7 ;;
+        unknown-platform) platforms='[{"os":"linux"}]' ;;
+        empty-index) platforms='[]' ;;
+        *) platforms='[{"os":"linux","architecture":"amd64"},{"os":"linux","architecture":"arm64"},{"os":"linux","architecture":"arm","variant":"v7"}]' ;;
+      esac
+    elif [[ "$SCENARIO" == single-pass && "$2" == registry.test/omni@*1 ]]; then
+      echo '{"mediaType":"application/vnd.oci.image.manifest.v1+json"}'
+      exit 0
+    fi
+    jq -n --argjson platforms "$platforms" '
+      {mediaType:"application/vnd.oci.image.index.v1+json", manifests:([$platforms[] | {platform:.}]
+       + [{annotations:{"vnd.docker.reference.type":"attestation-manifest"},platform:{os:"unknown",architecture:"unknown"}}])}' ;;
+  config)
+    [[ "$2" == registry.test/omni@sha256:* && "$SCENARIO" != config-failure ]]
+    echo '{"os":"linux","architecture":"amd64"}' ;;
+  *) exit 7 ;;
+esac
+STUB
+chmod +x "$fixture/gh" "$fixture/crane"
 
 plan=$(bash "$root/scripts/merge-runtime-image-pr.sh")
 jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" \
@@ -135,6 +186,12 @@ for scenario in no-pr draft other-bot fork unmarked rename extra-path stale-base
   result=$(SCENARIO=$scenario bash "$root/scripts/merge-runtime-image-pr.sh" "$plan")
   [[ -z "$result" && ! -e "$fixture/writes" ]]
 done
+for scenario in platform-loss config-failure unknown-platform empty-index registry-failure changed-repo; do
+  result=$(SCENARIO=$scenario bash "$root/scripts/merge-runtime-image-pr.sh" "$plan")
+  [[ -z "$result" && $(cat "$fixture/writes") == held ]]
+  rm -- "$fixture/writes"
+done
+[[ "$(SCENARIO=single-pass bash "$root/scripts/merge-runtime-image-pr.sh")" == "$plan" ]]
 stale_plan=$(jq -c '.head="old"' <<<"$plan")
 [[ -z "$(bash "$root/scripts/merge-runtime-image-pr.sh" "$stale_plan")" ]]
 [[ -z "$(EVENT_HEAD=old bash "$root/scripts/merge-runtime-image-pr.sh" "$plan")" ]]
