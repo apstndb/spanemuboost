@@ -73,20 +73,22 @@ func ServeFromConfig(ctx context.Context, cfg ServeConfig) error {
 }
 
 // ParseServeArgs parses the arguments to spanemuboost serve.
-// --image selects a container image and accepts --image value or --image=value.
+// --image selects an image. --ready-log replaces its log marker, and
+// --readiness=api selects a ListInstances startup probe. Value flags accept
+// --flag value and --flag=value.
 // Omni startup arguments are selected automatically from the image tag.
 func ParseServeArgs(args []string) (ServeConfig, error) {
 	cfg := ServeConfig{}
 	var backend string
 	withDefaultDatabase := false
-	var image string
+	var image, readyLog, readiness string
 	for i := 0; i < len(args); i++ {
 		arg, value, hasValue := strings.Cut(args[i], "=")
-		if arg != "--image" {
+		if arg != "--image" && arg != "--ready-log" && arg != "--readiness" {
 			arg = args[i]
 		}
 		switch arg {
-		case "--image":
+		case "--image", "--ready-log", "--readiness":
 			if !hasValue {
 				if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
 					return ServeConfig{}, fmt.Errorf("%s requires a value", arg)
@@ -97,7 +99,20 @@ func ParseServeArgs(args []string) (ServeConfig, error) {
 			if value == "" {
 				return ServeConfig{}, fmt.Errorf("%s requires a non-empty value", arg)
 			}
-			image = value
+			switch arg {
+			case "--image":
+				image = value
+			case "--ready-log":
+				if strings.TrimSpace(value) == "" {
+					return ServeConfig{}, fmt.Errorf("%s requires a non-blank value", arg)
+				}
+				readyLog = value
+			case "--readiness":
+				if value != "log" && value != "api" {
+					return ServeConfig{}, fmt.Errorf("invalid readiness %q: use log or api", value)
+				}
+				readiness = value
+			}
 		case "--endpoint-file", "-o":
 			if i+1 >= len(args) {
 				return ServeConfig{}, fmt.Errorf("--endpoint-file requires a value")
@@ -122,7 +137,7 @@ func ParseServeArgs(args []string) (ServeConfig, error) {
 		}
 	}
 	if backend == "" {
-		return ServeConfig{}, fmt.Errorf("usage: spanemuboost serve <emulator|omni|spanbolt> --endpoint-file path [--pid-file path] [--with-default-database] [--image image]")
+		return ServeConfig{}, fmt.Errorf("usage: spanemuboost serve <emulator|omni|spanbolt> --endpoint-file path [--pid-file path] [--with-default-database] [--image image] [--readiness log|api] [--ready-log marker]")
 	}
 	switch Backend(backend) {
 	case BackendEmulator, BackendSpanBolt:
@@ -137,6 +152,14 @@ func ParseServeArgs(args []string) (ServeConfig, error) {
 	}
 	if image != "" {
 		cfg.Options = append(cfg.Options, WithContainerImage(image))
+	}
+	if readiness == "api" {
+		if readyLog != "" {
+			return ServeConfig{}, fmt.Errorf("--ready-log cannot be combined with --readiness=api")
+		}
+		cfg.Options = append(cfg.Options, WithListInstancesReadiness())
+	} else if readyLog != "" {
+		cfg.Options = append(cfg.Options, WithReadinessLog(readyLog))
 	}
 	return cfg, nil
 }

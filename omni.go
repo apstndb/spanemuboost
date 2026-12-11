@@ -212,6 +212,9 @@ func applyOmniOptionsWithBase(base *emulatorOptions, options ...Option) (*emulat
 }
 
 func finalizeOmniOptions(opts *emulatorOptions) (*emulatorOptions, error) {
+	if err := opts.validateReadinessOptions(); err != nil {
+		return nil, err
+	}
 	if opts.randomProjectID && opts.projectID != "" {
 		return nil, fmt.Errorf("WithRandomProjectID() and WithProjectID() are mutually exclusive")
 	}
@@ -309,15 +312,21 @@ func wrapOmniBootstrapError(err error) error {
 }
 
 func newOmni(ctx context.Context, opts *emulatorOptions) (testcontainers.Container, error) {
+	portWait := wait.ForExposedPort().SkipInternalCheck().WithStartupTimeout(omniStartupTimeout)
+	probe := opts.startupProbe(string(omniGRPCPort), "Spanner is ready")
+	strategies := []wait.Strategy{probe, portWait}
+	if opts.listInstancesReadiness {
+		strategies = []wait.Strategy{portWait, probe}
+	}
+	if logWait, ok := probe.(*wait.LogStrategy); ok {
+		logWait.WithStartupTimeout(omniStartupTimeout)
+	}
 	req := testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        opts.emulatorImage,
 			ExposedPorts: []string{string(omniGRPCPort)},
 			Cmd:          append([]string{"start-single-server"}, defaultOmniStartArgs(opts.emulatorImage)...),
-			WaitingFor: wait.ForAll(
-				wait.ForLog("Spanner is ready").WithStartupTimeout(omniStartupTimeout),
-				wait.ForExposedPort().SkipInternalCheck().WithStartupTimeout(omniStartupTimeout),
-			).
+			WaitingFor: wait.ForAll(strategies...).
 				WithStartupTimeoutDefault(omniStartupTimeout).
 				WithDeadline(omniStartupTimeout),
 		},

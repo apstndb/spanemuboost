@@ -41,6 +41,8 @@ type emulatorOptions struct {
 	clientConfig           *spanner.ClientConfig // nil until finalizeOptions; guaranteed non-nil after
 	containerCustomizers   []testcontainers.ContainerCustomizer
 	containerProviderSet   bool
+	readinessLog           string
+	listInstancesReadiness bool
 	clientOptionsForClient []option.ClientOption
 
 	// gatewayFlags accumulates extra arguments appended to the emulator
@@ -546,6 +548,9 @@ func applyOptions(options ...Option) (*emulatorOptions, error) {
 }
 
 func finalizeOptions(opts *emulatorOptions) (*emulatorOptions, error) {
+	if err := opts.validateReadinessOptions(); err != nil {
+		return nil, err
+	}
 	if opts.randomProjectID && opts.projectID != "" {
 		return nil, fmt.Errorf("WithRandomProjectID() and WithProjectID() are mutually exclusive")
 	}
