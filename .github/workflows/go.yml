@@ -40,6 +40,8 @@ jobs:
         run: go build -v ./...
 
       - name: Test
+        env:
+          SPANEMUBOOST_ENABLE_SPANBOLT_TESTS: "1"
         run: go test -v -race ./...
 
   omni-smoke:

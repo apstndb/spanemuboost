@@ -1,10 +1,10 @@
 // Package spanemuboost starts Cloud Spanner Emulator and experimental Spanner
-// Omni runtimes for tests, then bootstraps instances, databases, schema, and
-// Spanner clients.
+// Omni and SpanBolt runtimes for tests. It bootstraps instances, databases,
+// schema, and Spanner clients.
 //
 // The emulator path is the default and stable path. Use
 // [SetupEmulatorWithClients] for simple tests. For many independent cases
-// against either backend, share one runtime with [NewLazyRuntime] and create one
+// against any backend, share one runtime with [NewLazyRuntime] and create one
 // database per case with [WithRandomDatabaseID].
 //
 // The Omni path uses [BackendOmni] through the backend-neutral APIs such as
@@ -63,6 +63,12 @@
 // [WithContainerCustomizers] can override container commands when needed.
 // Image selection affects new containers only; attached endpoints and reopened
 // clients are unchanged.
+//
+// # SpanBolt (experimental)
+//
+// [BackendSpanBolt] defaults to [DefaultSpanBoltImage]. Use
+// [WithContainerImage] or serve spanbolt --image IMAGE to select another
+// image. Unset SPANNER_EMULATOR_HOST before selecting SpanBolt.
 //
 // [Spanner Omni Go guide]: https://docs.cloud.google.com/spanner-omni/go
 package spanemuboost

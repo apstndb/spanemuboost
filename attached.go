@@ -78,6 +78,7 @@ func NewLazyRuntimeFromEnvOrStart(backend Backend, options ...Option) (*LazyRunt
 
 func finalizeAttachedOptions(endpoint Endpoint, options ...Option) (*emulatorOptions, error) {
 	base := &emulatorOptions{
+		backend:               endpoint.Backend,
 		projectID:             endpoint.ProjectID,
 		instanceID:            endpoint.InstanceID,
 		disableCreateInstance: true,
@@ -85,7 +86,7 @@ func finalizeAttachedOptions(endpoint Endpoint, options ...Option) (*emulatorOpt
 	switch endpoint.Backend {
 	case BackendOmni:
 		return applyOmniOptionsWithBase(base, options...)
-	case BackendEmulator:
+	case BackendEmulator, BackendSpanBolt:
 		return applyOptionsWithBase(base, options...)
 	default:
 		return nil, fmt.Errorf("unsupported backend %q", endpoint.Backend)

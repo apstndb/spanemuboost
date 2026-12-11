@@ -17,6 +17,8 @@ type Backend string
 const (
 	// BackendEmulator starts the Cloud Spanner Emulator backend.
 	BackendEmulator Backend = "emulator"
+	// BackendSpanBolt starts the experimental SpanBolt backend.
+	BackendSpanBolt Backend = "spanbolt"
 	// BackendOmni starts the experimental Spanner Omni backend.
 	// Backend-specific behavior for Omni may change before v1.
 	//
@@ -87,6 +89,7 @@ func RuntimePlatform(ctx context.Context, runtime RuntimeHandle) (string, error)
 
 func inheritedRuntimeOptions(opts *emulatorOptions) *emulatorOptions {
 	base := &emulatorOptions{
+		backend:               opts.backend,
 		projectID:             opts.projectID,
 		instanceID:            opts.instanceID,
 		databaseID:            opts.databaseID,
@@ -209,8 +212,8 @@ func (e *RuntimeEnv) Close() error {
 // startup unless the host has enough memory for about 4 GiB per container.
 func Run(ctx context.Context, backend Backend, options ...Option) (Runtime, error) {
 	switch backend {
-	case BackendEmulator:
-		return RunEmulator(ctx, options...)
+	case BackendEmulator, BackendSpanBolt:
+		return runEmulator(ctx, backend, options...)
 	case BackendOmni:
 		return runOmni(ctx, options...)
 	default:
@@ -224,8 +227,8 @@ func Run(ctx context.Context, backend Backend, options ...Option) (Runtime, erro
 // startup unless the host has enough memory for about 4 GiB per container.
 func RunWithClients(ctx context.Context, backend Backend, options ...Option) (*RuntimeEnv, error) {
 	switch backend {
-	case BackendEmulator:
-		env, err := RunEmulatorWithClients(ctx, options...)
+	case BackendEmulator, BackendSpanBolt:
+		env, err := runEmulatorWithClients(ctx, backend, options...)
 		if err != nil {
 			return nil, err
 		}
@@ -249,6 +252,10 @@ func Setup(tb testing.TB, backend Backend, options ...Option) Runtime {
 	switch backend {
 	case BackendEmulator:
 		return SetupEmulator(tb, options...)
+	case BackendSpanBolt:
+		return setupWithCleanup(tb, func(ctx context.Context) (Runtime, error) {
+			return runEmulator(ctx, backend, options...)
+		}, "spanbolt")
 	case BackendOmni:
 		return setupOmni(tb, options...)
 	default:
@@ -270,6 +277,10 @@ func SetupWithClients(tb testing.TB, backend Backend, options ...Option) *Runtim
 	case BackendEmulator:
 		env := SetupEmulatorWithClients(tb, options...)
 		return &RuntimeEnv{Clients: env.Clients, runtime: env.Emulator()}
+	case BackendSpanBolt:
+		return setupWithCleanup(tb, func(ctx context.Context) (*RuntimeEnv, error) {
+			return RunWithClients(ctx, backend, options...)
+		}, "spanbolt env")
 	case BackendOmni:
 		return setupOmniWithClients(tb, options...)
 	default:
