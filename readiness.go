@@ -78,7 +78,11 @@ func (p *listInstancesProbe) WaitUntilReady(ctx context.Context, target wait.Str
 	if err != nil {
 		return fmt.Errorf("open ListInstances probe connection to %s: %w", endpoint, err)
 	}
-	defer conn.Close()
+	defer func() {
+		// The probe result is determined by the RPC. Closing its private
+		// connection does not change readiness.
+		_ = conn.Close()
+	}()
 
 	err = waitForListInstances(ctx, instancepb.NewInstanceAdminClient(conn), p.project)
 	if err != nil {
