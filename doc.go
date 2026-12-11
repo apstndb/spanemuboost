@@ -1,10 +1,10 @@
 // Package spanemuboost starts Cloud Spanner Emulator and experimental Spanner
-// Omni runtimes for tests, then bootstraps instances, databases, schema, and
+// Omni and SpanBolt runtimes for tests, then bootstraps instances, databases, schema, and
 // Spanner clients.
 //
 // The emulator path is the default and stable path. Use
 // [SetupEmulatorWithClients] for simple tests. For many independent cases
-// against either backend, share one runtime with [NewLazyRuntime] and create one
+// against any backend, share one runtime with [NewLazyRuntime] and create one
 // database per case with [WithRandomDatabaseID].
 //
 // The Omni path uses [BackendOmni] through the backend-neutral APIs such as

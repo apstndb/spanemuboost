@@ -112,7 +112,7 @@ func ParseServeArgs(args []string) (ServeConfig, error) {
 			i++
 		case "--with-default-database":
 			withDefaultDatabase = true
-		case "emulator", "omni":
+		case "emulator", "omni", "spanbolt":
 			if backend != "" {
 				return ServeConfig{}, fmt.Errorf("multiple backends specified: %q and %q", backend, args[i])
 			}
@@ -122,18 +122,18 @@ func ParseServeArgs(args []string) (ServeConfig, error) {
 		}
 	}
 	if backend == "" {
-		return ServeConfig{}, fmt.Errorf("usage: spanemuboost serve <emulator|omni> --endpoint-file path [--pid-file path] [--with-default-database] [--image image]")
+		return ServeConfig{}, fmt.Errorf("usage: spanemuboost serve <emulator|omni|spanbolt> --endpoint-file path [--pid-file path] [--with-default-database] [--image image]")
 	}
 	switch Backend(backend) {
-	case BackendEmulator:
-		cfg.Backend = BackendEmulator
+	case BackendEmulator, BackendSpanBolt:
+		cfg.Backend = Backend(backend)
 	case BackendOmni:
 		cfg.Backend = BackendOmni
 		if !withDefaultDatabase {
 			cfg.Options = append(cfg.Options, DisableAutoConfig())
 		}
 	default:
-		return ServeConfig{}, fmt.Errorf("unsupported serve backend %q; supported values are emulator and omni", backend)
+		return ServeConfig{}, fmt.Errorf("unsupported serve backend %q; supported values are emulator, omni, and spanbolt", backend)
 	}
 	if image != "" {
 		cfg.Options = append(cfg.Options, WithContainerImage(image))

@@ -124,7 +124,11 @@ func (c *Clients) Close() error {
 // In tests, prefer [SetupEmulator] which handles cleanup automatically.
 // In TestMain, use this function since [testing.M] does not implement [testing.TB].
 func RunEmulator(ctx context.Context, options ...Option) (*Emulator, error) {
-	opts, err := applyOptions(options...)
+	return runEmulator(ctx, BackendEmulator, options...)
+}
+
+func runEmulator(ctx context.Context, backend Backend, options ...Option) (*Emulator, error) {
+	opts, err := applyOptionsWithBase(&emulatorOptions{backend: backend}, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +153,11 @@ func RunEmulator(ctx context.Context, options ...Option) (*Emulator, error) {
 // Call [Env.Close] to close clients and terminate the container.
 // In tests, prefer [SetupEmulatorWithClients] which handles cleanup automatically.
 func RunEmulatorWithClients(ctx context.Context, options ...Option) (*Env, error) {
-	opts, err := applyOptions(options...)
+	return runEmulatorWithClients(ctx, BackendEmulator, options...)
+}
+
+func runEmulatorWithClients(ctx context.Context, backend Backend, options ...Option) (*Env, error) {
+	opts, err := applyOptionsWithBase(&emulatorOptions{backend: backend}, options...)
 	if err != nil {
 		return nil, err
 	}

@@ -57,7 +57,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `spanemuboost manages long-lived Spanner test backends.
 
 Usage:
-  spanemuboost serve <emulator|omni> --endpoint-file path [--pid-file path] [--with-default-database] [--image image]
+  spanemuboost serve <emulator|omni|spanbolt> --endpoint-file path [--pid-file path] [--with-default-database] [--image image]
   spanemuboost stop --endpoint-file path [--pid-file path]
 
 Examples:

@@ -17,6 +17,7 @@ import (
 )
 
 type emulatorOptions struct {
+	backend                           Backend
 	emulatorImage                     string
 	projectID, instanceID, databaseID string
 
@@ -43,8 +44,8 @@ type emulatorOptions struct {
 	clientOptionsForClient []option.ClientOption
 
 	// gatewayFlags accumulates extra arguments appended to the emulator
-	// gateway_main command line. They are emulator-specific; finalizeOmniOptions
-	// rejects them unless backend guardrails are disabled.
+	// gateway_main command line. Omni and SpanBolt reject these flags unless
+	// backend guardrails are disabled.
 	gatewayFlags []string
 }
 
@@ -570,7 +571,17 @@ func finalizeOptions(opts *emulatorOptions) (*emulatorOptions, error) {
 		opts.randomDatabaseIDResolved = true
 	}
 
-	opts.emulatorImage = cmp.Or(opts.emulatorImage, DefaultEmulatorImage)
+	if opts.backend == BackendSpanBolt {
+		if os.Getenv("SPANNER_EMULATOR_HOST") != "" {
+			return nil, fmt.Errorf("spanemuboost: unset SPANNER_EMULATOR_HOST when selecting BackendSpanBolt; the Spanner client uses it to override the runtime endpoint")
+		}
+		if len(opts.gatewayFlags) > 0 && !opts.disableBackendGuardrails {
+			return nil, fmt.Errorf("spanemuboost: Emulator gateway flags are unsupported on SpanBolt: %v", opts.gatewayFlags)
+		}
+		opts.emulatorImage = cmp.Or(opts.emulatorImage, DefaultSpanBoltImage)
+	} else {
+		opts.emulatorImage = cmp.Or(opts.emulatorImage, DefaultEmulatorImage)
+	}
 	opts.projectID = cmp.Or(opts.projectID, DefaultProjectID)
 	opts.instanceID = cmp.Or(opts.instanceID, DefaultInstanceID)
 	opts.databaseID = cmp.Or(opts.databaseID, DefaultDatabaseID)

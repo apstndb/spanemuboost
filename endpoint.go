@@ -65,6 +65,11 @@ func backendForRuntime(runtime Runtime) Backend {
 	switch r := runtime.(type) {
 	case *omniRuntime:
 		return BackendOmni
+	case *Emulator:
+		if r.opts != nil && r.opts.backend == BackendSpanBolt {
+			return BackendSpanBolt
+		}
+		return BackendEmulator
 	case *AttachedRuntime:
 		return r.backend
 	default:
@@ -174,6 +179,8 @@ func LoadEndpointForBackend(backend Backend) (Endpoint, error) {
 			}
 			return endpoint, endpoint.validate()
 		}
+	case BackendSpanBolt:
+		// SpanBolt attachment is configured with an endpoint file.
 	default:
 		return Endpoint{}, fmt.Errorf("spanemuboost: unsupported backend %q", backend)
 	}
@@ -245,7 +252,7 @@ func SaveEndpoint(path string, endpoint Endpoint) error {
 }
 
 func (e Endpoint) validate() error {
-	if e.Backend != BackendEmulator && e.Backend != BackendOmni {
+	if e.Backend != BackendEmulator && e.Backend != BackendOmni && e.Backend != BackendSpanBolt {
 		return fmt.Errorf("spanemuboost: endpoint backend %q is unsupported", e.Backend)
 	}
 	if strings.TrimSpace(e.URI) == "" {
