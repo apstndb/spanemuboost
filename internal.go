@@ -41,14 +41,19 @@ const DefaultSpanBoltImage = "ghcr.io/strise/spanbolt:0.7.0@sha256:1b5c42c1558fe
 func newEmulator(ctx context.Context, opts *emulatorOptions) (container *tcspanner.Container, teardown func(), err error) {
 	cmd := append([]string{"./gateway_main", "--hostname", "0.0.0.0"}, opts.gatewayFlags...)
 	containerCustomizers := []testcontainers.ContainerCustomizer{tcspanner.WithProjectID(opts.projectID)}
+	port, marker := "9010/tcp", "Cloud Spanner emulator running"
 	if opts.backend == BackendSpanBolt {
-		// A published port can accept connections before the gRPC server is
-		// ready. The image is distroless, so use an external port check and
-		// wait for SpanBolt's readiness log before bootstrapping.
+		// SpanBolt is distroless, so check its published port from the host.
 		cmd = []string{"--host-port", "0.0.0.0:9010"}
+		marker = "spanbolt: Cloud Spanner emulator running"
+	}
+	if opts.backend == BackendSpanBolt || opts.listInstancesReadiness || opts.readinessLog != "" {
+		portWait := wait.ForListeningPort(port)
+		if opts.backend == BackendSpanBolt || opts.listInstancesReadiness {
+			portWait.SkipInternalCheck()
+		}
 		containerCustomizers = append(containerCustomizers, testcontainers.WithWaitStrategy(
-			wait.ForListeningPort("9010/tcp").SkipInternalCheck(),
-			wait.ForLog("spanbolt: Cloud Spanner emulator running"),
+			portWait, opts.startupProbe(port, marker),
 		))
 	}
 	containerCustomizers = append(containerCustomizers, testcontainers.WithConfigModifier(func(config *dcontainer.Config) {

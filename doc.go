@@ -35,6 +35,18 @@
 // multiplexed sessions. MinOpened and MaxOpened no longer size a session pool,
 // including for temporary bootstrap clients and downstream production clients.
 //
+// # Startup readiness
+//
+// Startup readiness for owned containers defaults to each backend's port and
+// startup log check (with a 60s startup deadline on Emulator and SpanBolt, and
+// 5m on Omni). Use [WithReadinessLog] (or --ready-log in spanemuboost serve)
+// to replace the log check with a literal, non-blank substring. Use
+// [WithListInstancesReadiness] (or --readiness=api in spanemuboost serve) to
+// wait for a read-only ListInstances RPC (page size 1) over the published gRPC
+// endpoint before database bootstrap instead of matching a log line. ListInstances is an admin RPC, so its success only establishes
+// admin endpoint readiness. [WithReadinessLog] and [WithListInstancesReadiness] cannot be
+// combined, and attaching to an existing endpoint performs no startup check.
+//
 // # Omni image selection
 //
 // [BackendOmni] defaults to [DefaultOmniImage]. Use
