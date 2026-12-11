@@ -573,7 +573,7 @@ func finalizeOptions(opts *emulatorOptions) (*emulatorOptions, error) {
 
 	if opts.backend == BackendSpanBolt {
 		if os.Getenv("SPANNER_EMULATOR_HOST") != "" {
-			return nil, fmt.Errorf("spanemuboost: unset SPANNER_EMULATOR_HOST when selecting BackendSpanBolt; the Spanner client uses it to override the runtime endpoint")
+			return nil, fmt.Errorf("spanemuboost: unset SPANNER_EMULATOR_HOST when selecting BackendSpanBolt; SpanBolt uses an explicit runtime endpoint")
 		}
 		if len(opts.gatewayFlags) > 0 && !opts.disableBackendGuardrails {
 			return nil, fmt.Errorf("spanemuboost: Emulator gateway flags are unsupported on SpanBolt: %v", opts.gatewayFlags)

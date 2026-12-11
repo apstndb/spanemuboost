@@ -34,7 +34,8 @@ type createdSchemaResources struct {
 
 const rollbackTimeout = 30 * time.Second
 
-// DefaultSpanBoltImage is the pinned multi-platform image for the experimental SpanBolt backend.
+// DefaultSpanBoltImage pins a multi-platform SpanBolt image independently of the
+// generated Emulator and Omni image registry.
 const DefaultSpanBoltImage = "ghcr.io/strise/spanbolt:0.7.0@sha256:1b5c42c1558fee9179a664ccd69ccbb8bab4b28378759daf7497727aaa961644"
 
 func newEmulator(ctx context.Context, opts *emulatorOptions) (container *tcspanner.Container, teardown func(), err error) {
