@@ -89,8 +89,9 @@ if [[ $# == 1 && "$plan" != "$1" ]]; then
 fi
 base=$(jq -r .base <<<"$plan")
 
-if ! gh api "repos/$repo/git/commits/$head" |
-  jq -e --arg head "$head" --arg marker "$tip_marker"     '.sha==$head and (.message|contains($marker))' >/dev/null; then
+commit=$(gh api "repos/$repo/git/commits/$head")
+if ! jq -e --arg head "$head" --arg marker "$tip_marker" \
+  '.sha==$head and (.message|contains($marker))' <<<"$commit" >/dev/null; then
   skip 'head lacks the managed commit marker'
 fi
 
@@ -110,9 +111,17 @@ pins() {
   gh api "repos/$repo/contents/runtime-images.json?ref=$1" -H 'Accept: application/vnd.github.raw+json'
 }
 if ! old_pins=$(pins "$base") || ! new_pins=$(pins "$head") ||
-   ! bash "$(dirname "${BASH_SOURCE[0]}")/check-runtime-image-platforms.sh" "$old_pins" "$new_pins"; then
+   ! snapshot=$(bash "$(dirname "${BASH_SOURCE[0]}")/check-runtime-image-platforms.sh" "$old_pins" "$new_pins"); then
   publish_status "$head" 'Held: platform coverage decreased or could not be verified' failure
   skip 'runtime image platform check did not pass'
+fi
+# Both the eligibility check and the reservation job must see the digests
+# recorded before this head triggered CI. A manual dispatch cannot waive this.
+if ! jq -e --arg snapshot "$snapshot" '
+  (.message | split("\n") | map(select(startswith("Runtime-Image-Digests: ")))) == [$snapshot]
+' <<<"$commit" >/dev/null; then
+  publish_status "$head" 'Held: image digests changed or missing. Refresh the update PR to run CI again' failure
+  skip 'image digests do not match the CI head'
 fi
 jq -e '.draft==false and .mergeable==true' <<<"$pr" >/dev/null || skip 'PR is a draft or cannot merge'
 jq -e --arg base "$base" '.status=="ahead" and .merge_base_commit.sha==$base' \

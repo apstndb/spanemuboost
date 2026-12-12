@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compare trusted base pins with candidate data. A comparison must prove coverage.
 set -euo pipefail
-[[ $# == 2 ]] || exit 2
+# The updater also needs a snapshot when coverage is still incomplete.
+[[ $# == 2 || ($# == 3 && "$3" == --digests-only) ]] || exit 2
 changes=$(jq -ern --argjson base "$1" --argjson head "$2" '
   # The base selects registries. Only a tag in the same repository may change.
   if ($base | keys) != ($head | keys) then error("changed pin names") else
@@ -13,11 +14,15 @@ changes=$(jq -ern --argjson base "$1" --argjson head "$2" '
        else error("invalid candidate repository or tag for " + $key) end]
      | if length==0 then error("no changed pins") else .[] end end')
 
-platforms() {
-  local ref=$1 digest pinned manifest kind
-  digest=$(crane digest "$ref") || return 1
+resolve_digest() {
+  local digest
+  digest=$(crane digest "$1") || return 1
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
-  pinned=${ref%:*}@$digest
+  printf '%s\n' "$digest"
+}
+
+platforms() {
+  local pinned=${1%:*}@$2 manifest kind
   manifest=$(crane manifest "$pinned") || return 1
   kind=$(jq -er '.mediaType' <<<"$manifest") || return 1
   case "$kind" in
@@ -25,7 +30,7 @@ platforms() {
       jq -ec '[.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") | .platform]' <<<"$manifest" ;;
     application/vnd.oci.image.manifest.v1+json|application/vnd.docker.distribution.manifest.v2+json)
       crane config "$pinned" | jq -ec '[.]' ;;
-    *) echo "Unsupported manifest type $kind for $ref" >&2; return 1 ;;
+    *) echo "Unsupported manifest type $kind for $pinned" >&2; return 1 ;;
   esac | jq -ec '
     def component: type=="string" and test("^[a-zA-Z0-9_.-]+\\z") and .!="unknown";
     if length>0 and all(.[]; (.os|component) and (.architecture|component)
@@ -34,10 +39,18 @@ platforms() {
     else error("cannot determine all runnable platforms") end'
 }
 
+# Bind the CI head to the top-level index or single manifest of each
+# changed candidate. Inspect that exact object even if the tag moves again.
+digests='{}'
 while IFS=$'\t' read -r key old new; do
-  before=$(platforms "$old")
-  after=$(platforms "$new")
+  digest=$(resolve_digest "$new")
+  digests=$(jq -cS --arg key "$key" --arg digest "$digest" '.[$key]=$digest' <<<"$digests")
+  if [[ ${3:-} == --digests-only ]]; then continue; fi
+  old_digest=$(resolve_digest "$old")
+  before=$(platforms "$old" "$old_digest")
+  after=$(platforms "$new" "$digest")
   removed=$(jq -cn --argjson before "$before" --argjson after "$after" '$before - $after')
   printf '%s: %s %s -> %s %s; removed %s\n' "$key" "$old" "$before" "$new" "$after" "$removed" >&2
   [[ "$removed" == '[]' ]] || exit 1
 done <<<"$changes"
+printf 'Runtime-Image-Digests: %s\n' "$digests"
