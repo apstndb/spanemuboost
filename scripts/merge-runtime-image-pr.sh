@@ -28,8 +28,10 @@ if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
   # A workflow_run can have an empty pull_requests array, especially for forks.
   # Resolve the exact source, then recheck the live PR before writing a status.
   [[ "${EVENT_HEAD:-}" =~ ^[a-f0-9]{40}$ && "${EVENT_REPO_ID:-}" =~ ^[1-9][0-9]*$ &&
-     -n "${EVENT_BRANCH:-}" ]] || skip 'missing workflow run source'
-  candidates=$(gh api "repos/$repo/commits/$EVENT_HEAD/pulls" --paginate --slurp)
+     -n "${EVENT_BRANCH:-}" && -n "${EVENT_OWNER:-}" ]] || skip 'missing workflow run source'
+  # The base repository's commit-to-PR lookup can omit unmerged fork commits.
+  candidates=$(gh api "repos/$repo/pulls" --method GET --paginate --slurp \
+    -f state=open -f base=main -f head="$EVENT_OWNER:$EVENT_BRANCH" -f per_page=100)
   number=$(jq -er --argjson base "$repo_id" --argjson source "$EVENT_REPO_ID" \
     --arg branch "$EVENT_BRANCH" --arg head "$EVENT_HEAD" '
     add | map(select(.state=="open" and .base.repo.id==$base and .base.ref=="main"

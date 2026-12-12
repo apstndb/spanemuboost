@@ -27,6 +27,9 @@ case "$1 $2" in
  'api users/apstndb-octo-sts%5Bbot%5D') printf '362053602\n' ;;
  'api --paginate')
    case "$3" in
+     */pulls/7/commits)
+       git rev-list "origin/main..origin/$IMAGE_PR_BRANCH" | jq -Rn '[inputs | {sha:.}]'
+       ;;
      */pulls\?*)
        sha=$(git ls-remote origin "refs/heads/$IMAGE_PR_BRANCH" | cut -f1)
        jq --arg sha "$sha" 'map(if .state=="open" then .head.sha=$sha else . end)' "$IMAGE_PR_TEST/prs.json"
@@ -145,6 +148,15 @@ git show "origin/$branch:runtime-images.json" | jq -e '.DefaultEmulatorImage=="e
 jq '.images.DefaultEmulatorImage.image="e:3"' "$tmp/report.json" > "$tmp/new.json"; mv "$tmp/new.json" "$tmp/report.json"
 run_update
 git merge-base --is-ancestor "$pushed" "origin/$branch"
+git show "origin/$branch:runtime-images.json" | jq -e '.DefaultEmulatorImage=="e:3"' >/dev/null
+# Refresh an earlier compatible candidate after discovery advanced.
+if CANDIDATE_COMMIT=$GITHUB_SHA run_update; then echo 'Accepted an unrelated SHA' >&2; exit 1; fi
+assert_no_call 'workflow run|--method POST|--method PATCH'
+CANDIDATE_COMMIT=$head1 run_update
+git show "origin/$branch:runtime-images.json" | jq -e '.DefaultEmulatorImage=="e:2"' >/dev/null
+git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"
+grep -q -- '--method PATCH' "$tmp/calls"
+run_update
 git show "origin/$branch:runtime-images.json" | jq -e '.DefaultEmulatorImage=="e:3"' >/dev/null
 # Closing a rejected candidate suppresses exactly that set.
 jq '.[0].state="closed"' "$tmp/prs.json" > "$tmp/new.json"; mv "$tmp/new.json" "$tmp/prs.json"

@@ -11,23 +11,27 @@ export GITHUB_EVENT_NAME=workflow_run GITHUB_SERVER_URL=https://github.com GITHU
 export HEAD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export BASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 export MANAGED_BRANCH=automation/runtime-images-octo-sts
-export EVENT_HEAD=$HEAD_SHA EVENT_REPO_ID=$GITHUB_REPOSITORY_ID EVENT_BRANCH=$MANAGED_BRANCH
+export EVENT_OWNER=apstndb EVENT_HEAD=$HEAD_SHA EVENT_REPO_ID=$GITHUB_REPOSITORY_ID EVENT_BRANCH=$MANAGED_BRANCH
 export SCENARIO=pass
 cat >"$fixture/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == api ]]
 case "$2" in
-  repos/apstndb/spanemuboost/commits/*/pulls)
-    [[ "$2" == "repos/apstndb/spanemuboost/commits/$HEAD_SHA/pulls" ]]
+  repos/apstndb/spanemuboost/pulls)
+    if [[ "$GITHUB_EVENT_NAME" != workflow_run ]]; then
+      if [[ "$SCENARIO" == no-pr ]]; then echo '[[]]'; else echo '[[{"number":123}]]'; fi
+      exit 0
+    fi
+    owner=apstndb
+    if [[ "$SCENARIO" == ordinary-fork ]]; then owner=forker; fi
+    [[ "$*" == *"--method GET"* && "$*" == *"head=$owner:$EVENT_BRANCH"* ]]
     pr=$(gh api repos/apstndb/spanemuboost/pulls/123)
     jq -n --argjson pr "$pr" --arg scenario "$SCENARIO" '
       if $scenario=="no-pr" then [[]]
       elif $scenario=="ambiguous" then [[$pr,($pr|.number=124)]]
       elif $scenario=="stale-event" then [[$pr | .head.sha="old"]]
       else [[$pr]] end' ;;
-  repos/apstndb/spanemuboost/pulls)
-    if [[ "$SCENARIO" == no-pr ]]; then echo '[[]]'; else echo '[[{"number":123}]]'; fi ;;
   repos/apstndb/spanemuboost/pulls/123)
     jq -n --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --arg branch "$MANAGED_BRANCH" \
       --arg scenario "$SCENARIO" '
@@ -228,15 +232,17 @@ SCENARIO=armed bash "$root/scripts/merge-runtime-image-pr.sh" "$plan"
 rm -- "$fixture/writes"
 EVENT_BRANCH=topic SCENARIO=copied-tip bash "$root/scripts/merge-runtime-image-pr.sh"
 EVENT_BRANCH=wrong SCENARIO=ordinary bash "$root/scripts/merge-runtime-image-pr.sh"
-EVENT_BRANCH=topic SCENARIO=ordinary-fork bash "$root/scripts/merge-runtime-image-pr.sh"
+EVENT_OWNER=forker EVENT_BRANCH=topic SCENARIO=ordinary-fork bash "$root/scripts/merge-runtime-image-pr.sh"
+EVENT_OWNER='' bash "$root/scripts/merge-runtime-image-pr.sh"
 EVENT_REPO_ID='' bash "$root/scripts/merge-runtime-image-pr.sh"
 test ! -e "$fixture/writes"
 for scenario in ordinary ordinary-app ordinary-fork; do
   branch=topic
+  owner=apstndb
   repo_id=$GITHUB_REPOSITORY_ID
   if [[ "$scenario" == ordinary-app ]]; then branch=other-app-task; fi
-  if [[ "$scenario" == ordinary-fork ]]; then repo_id=2; fi
-  result=$(EVENT_BRANCH=$branch EVENT_REPO_ID=$repo_id SCENARIO=$scenario \
+  if [[ "$scenario" == ordinary-fork ]]; then repo_id=2; owner=forker; fi
+  result=$(EVENT_OWNER=$owner EVENT_BRANCH=$branch EVENT_REPO_ID=$repo_id SCENARIO=$scenario \
     bash "$root/scripts/merge-runtime-image-pr.sh")
   [[ -z "$result" && $(cat "$fixture/writes") == status ]]
   rm -- "$fixture/writes"

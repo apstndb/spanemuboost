@@ -84,6 +84,13 @@ An existing branch must have a managed tip commit marker, including when no PR
 exists after an interrupted update. Manual tips or unrelated changes stop
 automation.
 
+If a newer tag drops a platform, dispatch **Runtime image updates** on main
+with `candidate_commit` set to the full SHA of a compatible commit in the
+open managed PR. This reuses the pins while merging current main, provided
+main's pins have not changed since that candidate. Normal discovery still
+runs, and the next scheduled run will consider the newest tags again.
+The resulting PR head must pass the same CI and platform checks.
+
 The publish job exchanges its OIDC identity for a repository-scoped Octo STS
 token with Contents and Pull requests write permissions. Git pushes and PR API
 requests both use that token. The resulting pull_request events start Go and

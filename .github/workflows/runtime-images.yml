@@ -5,6 +5,10 @@ on:
     # 09:17 JST; avoid the busy start of the UTC hour.
     - cron: '17 0 * * *'
   workflow_dispatch:
+    inputs:
+      candidate_commit:
+        description: 'Reuse pins from this full commit SHA in the open managed PR (default: latest detected images)'
+        type: string
 
 permissions:
   contents: read
@@ -87,6 +91,7 @@ jobs:
       - name: Create or update the image PR
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
           GITHUB_BASE_BRANCH: ${{ github.event.repository.default_branch }}
           # Route Git and GitHub API writes through the same installation token.
           GIT_CONFIG_COUNT: '2'

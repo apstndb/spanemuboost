@@ -20,6 +20,7 @@ concurrency:
 env:
   EVENT_HEAD: ${{ github.event.workflow_run.head_sha }}
   EVENT_BRANCH: ${{ github.event.workflow_run.head_branch }}
+  EVENT_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
   EVENT_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
   EVENT_PR: ${{ inputs.pull_request }}
 
