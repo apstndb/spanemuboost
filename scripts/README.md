@@ -102,8 +102,13 @@ Octo STS and publishes the required image policy status for the same SHA.
 GitHub requires the branch to be current with main and enforces the status
 plus Go build-and-test, lint, Omni smoke, and Podman smoke. All five checks
 must come from GitHub Actions. Only the updater App can create or update the
-managed branch. Ordinary PRs receive the status from the trusted base workflow
-and can use manual GitHub auto-merge. Managed commits always require all of
+managed branch.
+
+After a successful Go or lint PR run, the workflow on main looks up an open
+PR by source repository, branch and commit. It only checks out main. Ordinary
+PRs, including forks, receive the policy status and can use manual GitHub
+auto-merge. Only an eligible managed PR produces a plan for the separate
+job that can request an Octo STS token. Managed commits always require all of
 the image-specific checks. To hold an update PR, make it a draft. Dispatch the
 workflow on main to re-evaluate the current update after marking it ready, or
 supply a PR number to refresh the status for a particular ordinary PR. Offline tests exercise

@@ -11,12 +11,21 @@ export GITHUB_EVENT_NAME=workflow_run GITHUB_SERVER_URL=https://github.com GITHU
 export HEAD_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export BASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 export MANAGED_BRANCH=automation/runtime-images-octo-sts
+export EVENT_HEAD=$HEAD_SHA EVENT_REPO_ID=$GITHUB_REPOSITORY_ID EVENT_BRANCH=$MANAGED_BRANCH
 export SCENARIO=pass
 cat >"$fixture/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$1" == api ]]
 case "$2" in
+  repos/apstndb/spanemuboost/commits/*/pulls)
+    [[ "$2" == "repos/apstndb/spanemuboost/commits/$HEAD_SHA/pulls" ]]
+    pr=$(gh api repos/apstndb/spanemuboost/pulls/123)
+    jq -n --argjson pr "$pr" --arg scenario "$SCENARIO" '
+      if $scenario=="no-pr" then [[]]
+      elif $scenario=="ambiguous" then [[$pr,($pr|.number=124)]]
+      elif $scenario=="stale-event" then [[$pr | .head.sha="old"]]
+      else [[$pr]] end' ;;
   repos/apstndb/spanemuboost/pulls)
     if [[ "$SCENARIO" == no-pr ]]; then echo '[[]]'; else echo '[[{"number":123}]]'; fi ;;
   repos/apstndb/spanemuboost/pulls/123)
@@ -28,6 +37,7 @@ case "$2" in
         body:"<!-- spanemuboost-runtime-image-pr:v1 -->",
         head:{sha:$head,ref:$branch,repo:repo},base:{sha:$base,ref:"main",repo:repo}}
       | if $scenario=="fork" then .head.repo.id=1
+        elif $scenario=="ordinary-fork" then .head.repo.id=2 | .head.ref="topic"
         elif ($scenario=="ordinary" or $scenario=="copied-tip")
           then .head.ref="topic" | .user={id:123,type:"User"}
         elif $scenario=="ordinary-app" then .head.ref="other-app-task"
@@ -36,7 +46,7 @@ case "$2" in
     ' ;;
   repos/apstndb/spanemuboost/git/commits/*)
     jq -n --arg head "$HEAD_SHA" --arg scenario "$SCENARIO" '
-      {sha:$head,message:(if $scenario=="ordinary" or $scenario=="ordinary-app" or $scenario=="unmarked" then "Topic"
+      {sha:$head,message:(if $scenario=="ordinary" or $scenario=="ordinary-fork" or $scenario=="ordinary-app" or $scenario=="unmarked" then "Topic"
        else "[spanemuboost-runtime-images:v1] Fixture" end)}
     ' ;;
   repos/apstndb/spanemuboost/contents/*)
@@ -132,7 +142,7 @@ case "$2" in
       exit 0
     fi
     [[ "$*" == *state=success* ]]
-    if [[ "$SCENARIO" != ordinary && "$SCENARIO" != ordinary-app && "$SCENARIO" != armed ]]; then
+    if [[ "$SCENARIO" != ordinary && "$SCENARIO" != ordinary-fork && "$SCENARIO" != ordinary-app && "$SCENARIO" != armed ]]; then
       [[ $(cat "$MERGE_FIXTURE/writes") == reserve ]]
     fi
     printf 'status\n' >>"$MERGE_FIXTURE/writes" ;;
@@ -181,7 +191,7 @@ plan=$(bash "$root/scripts/merge-runtime-image-pr.sh")
 jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" \
   '. == {number:123,node:"fixture-node",head:$head,base:$base}' <<<"$plan" >/dev/null
 test ! -e "$fixture/writes"
-for scenario in no-pr draft other-bot fork unmarked rename extra-path stale-base stale-ci manual-ci \
+for scenario in no-pr ambiguous stale-event draft other-bot fork unmarked rename extra-path stale-base stale-ci manual-ci \
   human-ci ci-other-pr newer-pending failed-job missing-job wrong-attempt wrong-job-head later-job-failed; do
   result=$(SCENARIO=$scenario bash "$root/scripts/merge-runtime-image-pr.sh" "$plan")
   [[ -z "$result" && ! -e "$fixture/writes" ]]
@@ -216,13 +226,19 @@ rm -- "$fixture/writes"
 SCENARIO=armed bash "$root/scripts/merge-runtime-image-pr.sh" "$plan"
 [[ $(cat "$fixture/writes") == status ]]
 rm -- "$fixture/writes"
-GITHUB_EVENT_NAME=pull_request_target EVENT_PR=123 SCENARIO=copied-tip \
-  bash "$root/scripts/merge-runtime-image-pr.sh"
+EVENT_BRANCH=topic SCENARIO=copied-tip bash "$root/scripts/merge-runtime-image-pr.sh"
+EVENT_BRANCH=wrong SCENARIO=ordinary bash "$root/scripts/merge-runtime-image-pr.sh"
+EVENT_BRANCH=topic SCENARIO=ordinary-fork bash "$root/scripts/merge-runtime-image-pr.sh"
+EVENT_REPO_ID='' bash "$root/scripts/merge-runtime-image-pr.sh"
 test ! -e "$fixture/writes"
-for scenario in ordinary ordinary-app; do
-  GITHUB_EVENT_NAME=pull_request_target EVENT_PR=123 SCENARIO=$scenario \
-    bash "$root/scripts/merge-runtime-image-pr.sh"
-  [[ $(cat "$fixture/writes") == status ]]
+for scenario in ordinary ordinary-app ordinary-fork; do
+  branch=topic
+  repo_id=$GITHUB_REPOSITORY_ID
+  if [[ "$scenario" == ordinary-app ]]; then branch=other-app-task; fi
+  if [[ "$scenario" == ordinary-fork ]]; then repo_id=2; fi
+  result=$(EVENT_BRANCH=$branch EVENT_REPO_ID=$repo_id SCENARIO=$scenario \
+    bash "$root/scripts/merge-runtime-image-pr.sh")
+  [[ -z "$result" && $(cat "$fixture/writes") == status ]]
   rm -- "$fixture/writes"
 done
 GITHUB_EVENT_NAME=workflow_dispatch EVENT_PR=123 SCENARIO=ordinary \
