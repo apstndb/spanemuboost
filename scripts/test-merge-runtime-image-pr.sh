@@ -49,9 +49,15 @@ case "$2" in
         else . end
     ' ;;
   repos/apstndb/spanemuboost/git/commits/*)
-    jq -n --arg head "$HEAD_SHA" --arg scenario "$SCENARIO" '
-      {sha:$head,message:(if $scenario=="ordinary" or $scenario=="ordinary-fork" or $scenario=="ordinary-app" or $scenario=="unmarked" then "Topic"
-       else "[spanemuboost-runtime-images:v1] Fixture" end)}
+    digest=$(printf 'sha256:%064d' 2)
+    emulator=$digest
+    if [[ "$SCENARIO" == restored ]]; then emulator=$(printf 'sha256:%064d' 3); fi
+    jq -n --arg head "$HEAD_SHA" --arg scenario "$SCENARIO" --arg digest "$digest" --arg emulator "$emulator" '
+      ("\n\nRuntime-Image-Digests: " + ({DefaultEmulatorImage:$emulator,LatestLTSOmniImage:$digest}|tojson)) as $snapshot
+      | {sha:$head,message:(if $scenario=="ordinary" or $scenario=="ordinary-fork" or $scenario=="ordinary-app" or $scenario=="unmarked" then "Topic"
+       else "[spanemuboost-runtime-images:v1] Fixture" +
+         (if $scenario=="legacy" then "" elif $scenario=="duplicate" then $snapshot+$snapshot else $snapshot end)
+       end)}
     ' ;;
   repos/apstndb/spanemuboost/contents/*)
     case "$2" in
@@ -160,13 +166,17 @@ case "$1" in
   digest)
     case "$2" in
       registry.test/*:old) printf 'sha256:%064d\n' 1 ;;
+      registry.test/emulator:new)
+        if [[ "$SCENARIO" == moved || "$SCENARIO" == restored ]]; then printf 'sha256:%064d\n' 3; else printf 'sha256:%064d\n' 2; fi ;;
       registry.test/*:new) printf 'sha256:%064d\n' 2 ;;
       *) exit 7 ;;
     esac ;;
   manifest)
     [[ "$2" == registry.test/*@sha256:* ]]
     platforms='[{"os":"linux","architecture":"arm64"},{"os":"linux","architecture":"amd64"}]'
-    if [[ "$2" == registry.test/omni@*2 ]]; then
+    if [[ "$SCENARIO" == emulator-loss && "$2" == registry.test/emulator@*2 ]]; then
+      platforms='[{"os":"linux","architecture":"amd64"}]'
+    elif [[ "$2" == registry.test/omni@*2 ]]; then
       case "$SCENARIO" in
         platform-loss|config-failure|single-pass)
           echo '{"mediaType":"application/vnd.docker.distribution.manifest.v2+json"}'
@@ -200,11 +210,34 @@ for scenario in no-pr ambiguous stale-event draft other-bot fork unmarked rename
   result=$(SCENARIO=$scenario bash "$root/scripts/merge-runtime-image-pr.sh" "$plan")
   [[ -z "$result" && ! -e "$fixture/writes" ]]
 done
-for scenario in platform-loss config-failure unknown-platform empty-index registry-failure changed-repo; do
+# Even a compatible registry result cannot reuse CI after a tag move.
+# Check the initial plan, a manual dispatch and a move before reservation.
+for scenario in moved legacy duplicate; do
+  result=$(SCENARIO=$scenario bash "$root/scripts/merge-runtime-image-pr.sh")
+  [[ -z "$result" && $(cat "$fixture/writes") == held ]]
+  rm -- "$fixture/writes"
+done
+GITHUB_EVENT_NAME=workflow_dispatch EVENT_PR=123 SCENARIO=moved bash "$root/scripts/merge-runtime-image-pr.sh"
+[[ $(cat "$fixture/writes") == held ]]
+rm -- "$fixture/writes"
+for scenario in moved emulator-loss platform-loss config-failure unknown-platform empty-index registry-failure changed-repo; do
   result=$(SCENARIO=$scenario bash "$root/scripts/merge-runtime-image-pr.sh" "$plan")
   [[ -z "$result" && $(cat "$fixture/writes") == held ]]
   rm -- "$fixture/writes"
 done
+# The same tag now resolves to digest 3 with ARM64 restored. Only a fresh
+# plan for the new head can reserve the merge after the new checks pass.
+(
+  export SCENARIO=restored HEAD_SHA=cccccccccccccccccccccccccccccccccccccccc
+  export EVENT_HEAD=$HEAD_SHA
+  bash "$root/scripts/merge-runtime-image-pr.sh" "$plan"
+  test ! -e "$fixture/writes"
+  fresh=$(bash "$root/scripts/merge-runtime-image-pr.sh")
+  [[ $(jq -r .head <<<"$fresh") == "$HEAD_SHA" ]]
+  bash "$root/scripts/merge-runtime-image-pr.sh" "$fresh"
+  [[ $(cat "$fixture/writes") == $'reserve\nstatus' ]]
+  rm -- "$fixture/writes"
+)
 [[ "$(SCENARIO=single-pass bash "$root/scripts/merge-runtime-image-pr.sh")" == "$plan" ]]
 stale_plan=$(jq -c '.head="old"' <<<"$plan")
 [[ -z "$(bash "$root/scripts/merge-runtime-image-pr.sh" "$stale_plan")" ]]

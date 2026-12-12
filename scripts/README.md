@@ -74,8 +74,16 @@ main. Drift creates or updates one App-managed PR on
 `automation/runtime-images-octo-sts`. Matching constants leave the repository
 unchanged. Full detection JSON is retained for 14 days.
 
-Identical candidate sets create no additional commit or PR. Closing an unmerged
-managed PR dismisses that exact candidate set. Different candidates update an
+For an open update, the App records the index or manifest digest of each
+changed pin in the head commit's `Runtime-Image-Digests` trailer. When a tag
+gains ARM64 support under a new digest, the next update run pushes a fresh
+commit to the same PR. If only the digest changed, the commit has no file
+changes. This starts all four CI jobs on a new SHA. An older PR without a
+trailer gets one on its next refresh. A current PR with unchanged pins and
+digests needs no new commit.
+
+Closing an unmerged managed PR dismisses that set of tag references even if
+a digest changes later. Different candidates update an
 open PR or create a new one after closure. Branch history is additive. The
 updater merges main before regenerating the constants from the report.
 Only runtime-images.json and images_generated.go may differ on the managed
@@ -102,6 +110,11 @@ and images_generated.go. For each changed pin, the candidate must retain every
 OS/architecture/variant advertised by the current image. The gate reads index
 descriptors or, for a single manifest, the image config by digest. Removed
 platforms and inconclusive registry lookups hold the update for review.
+The workflow compares the live candidate digests with the head commit both
+when checking eligibility and when reserving the merge. A missing or stale
+snapshot blocks the merge until the updater refreshes it. This checks for
+tag changes between observations. The public constants still refer to tags.
+
 The workflow verifies four successful CI jobs at
 that head using the latest result of each job in the regular pull_request
 runs. It reserves native GitHub squash auto-merge at that exact SHA via

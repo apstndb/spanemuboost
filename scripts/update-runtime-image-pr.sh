@@ -68,10 +68,19 @@ else
  [[ "$ref_rc" == 2 ]] || exit 2
 fi
 jq -S '.images|map_values(.image)' "$scratch/report.json" > "$scratch/images.json"
+# Resolve the actual selected tags, including a manually reused candidate
+# whose digests can differ from those in the latest discovery report.
+snapshot=$(bash "$root/scripts/check-runtime-image-platforms.sh" \
+  "$(cat runtime-images.json)" "$(cat "$scratch/images.json")" --digests-only)
+matches_snapshot() {
+  local recorded
+  recorded=$(git log -1 --format=%B "$1" | sed -n '/^Runtime-Image-Digests: /p') || return 1
+  [[ "$recorded" == "$snapshot" ]]
+}
 if [[ -n "$matching" ]]; then
  [[ "$ref_rc" == 0 && $(git rev-parse "origin/$branch") == "$matching" ]] || { echo 'PR branch moved; retry discovery' >&2; exit 2; }
  # A successful push and failed PR edit can leave the candidate marker stale.
- if git merge-base --is-ancestor "origin/$base" "origin/$branch" &&
+ if git merge-base --is-ancestor "origin/$base" "origin/$branch" && matches_snapshot "origin/$branch" &&
     git show "origin/$branch:runtime-images.json" | cmp -s - "$scratch/images.json"; then
   echo 'Existing PR covers these candidates'; exit 0
  fi
@@ -80,7 +89,7 @@ if [[ "$ref_rc" == 0 ]]; then git checkout -b "$branch" "origin/$branch"; else g
 git config user.name "$bot"
 git config user.email "$bot_id+$bot@users.noreply.github.com"
 # Conflicts are limited to the validated bot-owned files and regenerated below.
-git -c commit.gpgsign=false merge --no-edit -m '[spanemuboost-runtime-images:v1] Merge current default branch' -X theirs "origin/$base"
+git -c commit.gpgsign=false merge --no-edit -m '[spanemuboost-runtime-images:v1] Merge current default branch' -m "$snapshot" -X theirs "origin/$base"
 # The generator scans Go files for directives. Restore both inputs from the
 # trusted base before processing the report, including their file types.
 git restore --source "origin/$base" -- runtime-images.json images_generated.go
@@ -89,7 +98,12 @@ go generate .
 git diff --name-only > "$scratch/paths"
 if grep -Ev '^(runtime-images.json|images_generated.go)$' "$scratch/paths"; then exit 2; fi
 git add runtime-images.json images_generated.go
-if ! git diff --cached --quiet; then git -c commit.gpgsign=false commit -m '[spanemuboost-runtime-images:v1] Update pinned runtime images'; fi
+if ! git diff --cached --quiet; then
+  git -c commit.gpgsign=false commit -m '[spanemuboost-runtime-images:v1] Update pinned runtime images' -m "$snapshot"
+elif ! matches_snapshot HEAD; then
+  # Give the App a new pull_request CI head without changing the two-file diff.
+  git -c commit.gpgsign=false commit --allow-empty -m '[spanemuboost-runtime-images:v1] Retest runtime image digests' -m "$snapshot"
+fi
 git push origin "HEAD:refs/heads/$branch"
 jq -r -L "$root/scripts" --arg marker "$marker" --arg versions "$versions" \
  'include "runtime-image-update"; pr_body($marker;$versions)' "$scratch/report.json" > "$scratch/body.md"

@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/image-pr-test.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/repo/scripts"
-cp "$root/scripts/update-runtime-image-pr.sh" "$root/scripts/runtime-image-update.jq" "$tmp/repo/scripts/"
+cp "$root/scripts/check-runtime-image-platforms.sh" "$root/scripts/update-runtime-image-pr.sh" "$root/scripts/runtime-image-update.jq" "$tmp/repo/scripts/"
 export IMAGE_PR_TEST=$tmp GITHUB_REPOSITORY=apstndb/spanemuboost GITHUB_BASE_BRANCH=main
 branch=automation/runtime-images-octo-sts
 export IMAGE_PR_BRANCH=$branch
@@ -58,7 +58,19 @@ case "$1 $2" in
  *) exit 8 ;;
 esac
 STUB
-chmod +x "$tmp/bin/go" "$tmp/bin/gh"
+cat > "$tmp/bin/crane" <<'STUB'
+#!/bin/sh
+set -eu
+[ "$1" = digest ] || exit 8
+case "$2" in
+ e:2) printf '%s\n' "$E2_DIGEST" ;;
+ e:*) printf 'sha256:%064d\n' 3 ;;
+ *) exit 7 ;;
+esac
+STUB
+E2_DIGEST=$(printf 'sha256:%064d' 1)
+export E2_DIGEST
+chmod +x "$tmp/bin/crane" "$tmp/bin/go" "$tmp/bin/gh"
 cd "$tmp/repo"
 git init -q -b main
 git config commit.gpgsign false
@@ -104,6 +116,21 @@ assert_no_call 'workflow run'
 run_update
 [[ $(git rev-parse "origin/$branch") == "$head1" ]]
 assert_no_call 'workflow run|--method POST|--method PATCH'
+# A held single manifest gains a multi-platform index under the same tag.
+# Only the App commit changes. No new PR, file changes, or duplicate reruns.
+git log -1 --format=%B "$head1" | grep -Fx "Runtime-Image-Digests: {\"DefaultEmulatorImage\":\"$E2_DIGEST\"}"
+if E2_DIGEST=invalid run_update; then echo 'Invalid digest accepted' >&2; exit 1; fi
+[[ $(git rev-parse "origin/$branch") == "$head1" ]]
+E2_DIGEST=$(printf 'sha256:%064d' 2)
+run_update
+refreshed=$(git rev-parse "origin/$branch")
+[[ $(git rev-parse "$refreshed^") == "$head1" ]]
+git diff --exit-code "$head1" "$refreshed"
+git log -1 --format=%B "$refreshed" | grep -Fx "Runtime-Image-Digests: {\"DefaultEmulatorImage\":\"$E2_DIGEST\"}"
+assert_no_call 'workflow run|--method POST'
+run_update
+[[ $(git rev-parse "origin/$branch") == "$refreshed" ]]
+assert_no_call 'workflow run|--method POST|--method PATCH'
 # A matching PR body does not excuse noncanonical key order on the branch.
 git checkout -q -b "$branch" "origin/$branch"
 jq '{LatestLTSOmniImage,DefaultEmulatorImage,DefaultOmniImage}' runtime-images.json > "$tmp/new.json"
@@ -139,6 +166,10 @@ run_update
 git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"
 grep -q -- '--method PATCH' "$tmp/calls"
 assert_no_call '--method POST|workflow run'
+synced=$(git rev-parse "origin/$branch")
+run_update
+[[ $(git rev-parse "origin/$branch") == "$synced" ]]
+assert_no_call 'workflow run|--method POST|--method PATCH'
 # If discovery returns to the old candidate after a failed edit, the live
 # branch contents must be repaired even though the PR marker already matches.
 jq '.images.DefaultEmulatorImage.image="e:3.1"' "$tmp/report.json" > "$tmp/new.json"; mv "$tmp/new.json" "$tmp/report.json"
@@ -153,6 +184,7 @@ git show "origin/$branch:runtime-images.json" | jq -e '.DefaultEmulatorImage=="e
 if CANDIDATE_COMMIT=$GITHUB_SHA run_update; then echo 'Accepted an unrelated SHA' >&2; exit 1; fi
 assert_no_call 'workflow run|--method POST|--method PATCH'
 CANDIDATE_COMMIT=$head1 run_update
+git log -1 --format=%B "origin/$branch" | grep -Fx "Runtime-Image-Digests: {\"DefaultEmulatorImage\":\"$E2_DIGEST\"}"
 git show "origin/$branch:runtime-images.json" | jq -e '.DefaultEmulatorImage=="e:2"' >/dev/null
 git merge-base --is-ancestor "$GITHUB_SHA" "origin/$branch"
 grep -q -- '--method PATCH' "$tmp/calls"
