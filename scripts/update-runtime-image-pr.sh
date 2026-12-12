@@ -16,8 +16,6 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/runtime-image-pr.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 jq -e -L "$root/scripts" 'include "runtime-image-update"; validate_report' "$report" > "$scratch/report.json"
 if ! jq -e '.images | any(.update_available)' "$scratch/report.json" >/dev/null; then echo 'No updates'; exit 0; fi
-key=$(jq -cr '.images|to_entries|map(select(.value.update_available)|{name:.key,current:.value.current_image,available:.value.image})|sort_by(.name)|tojson|@base64' "$scratch/report.json")
-versions="<!-- runtime-image-candidates:$key -->"
 bot_path=$(jq -nr --arg bot "$bot" '$bot|@uri')
 bot_id=$(gh api "users/$bot_path" --jq '.id')
 [[ "$bot_id" =~ ^[1-9][0-9]*$ ]]
@@ -29,6 +27,25 @@ jq -e --arg marker "$marker" --argjson bot "$bot_id" --arg base "$base" '
  if all(.[]; .state!="open" or managed) then map(select(managed))
  else error("Unexpected open PR on the managed branch") end
 ' "$scratch/all.json" > "$scratch/prs.json"
+# A newer tag can lose a platform while a compatible candidate is on hold.
+# Reuse only data from the open managed PR, never its code or workflow files.
+if [[ -n "${CANDIDATE_COMMIT:-}" ]]; then
+  [[ "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  pr=$(jq -er 'map(select(.state=="open")) | select(length==1) | .[0].number' "$scratch/prs.json")
+  gh api --paginate "repos/$repo/pulls/$pr/commits" > "$scratch/commits.json"
+  jq -se --arg sha "$CANDIDATE_COMMIT" 'add | any(.sha==$sha)' "$scratch/commits.json" >/dev/null
+  # Do not replay older pins over a subsequent image update on main.
+  git diff --quiet "$CANDIDATE_COMMIT...HEAD" -- runtime-images.json
+  git show "$CANDIDATE_COMMIT:runtime-images.json" > "$scratch/pins.json"
+  jq -e -L "$root/scripts" --slurpfile pins "$scratch/pins.json" '
+    include "runtime-image-update";
+    .images |= with_entries(.value.image = $pins[0][.key]
+      | .value.update_available = (.value.current_image != .value.image))
+    | validate_report | select(.images | any(.update_available))
+  ' "$report" > "$scratch/report.json"
+fi
+key=$(jq -cr '.images|to_entries|map(select(.value.update_available)|{name:.key,current:.value.current_image,available:.value.image})|sort_by(.name)|tojson|@base64' "$scratch/report.json")
+versions="<!-- runtime-image-candidates:$key -->"
 if jq -e --arg v "$versions" 'any(.[]; .state=="closed" and .merged_at==null and ((.body//"")|contains($v)))' "$scratch/prs.json" >/dev/null; then
  echo 'Candidate set was dismissed'; exit 0
 fi
