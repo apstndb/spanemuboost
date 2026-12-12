@@ -74,6 +74,23 @@ database accumulation matters.
 | Many cases need explicit `context.Context` or manual client cleanup | `NewLazyRuntime(backend, ...)` + `OpenClients` | Once, on first use |
 | Eager runtime startup with multiple databases | `Run(ctx, backend, ...)` + `OpenClients` | Once, when `Run` is called |
 
+### SpanBolt (experimental)
+
+Use `spanemuboost.SetupWithClients(t, spanemuboost.BackendSpanBolt, ...)` or
+`spanemuboost serve spanbolt --endpoint-file endpoint.json` to start
+[SpanBolt](https://github.com/strise/spanbolt) on its Spanner-compatible gRPC
+port. The backend defaults to a pinned SpanBolt 0.7.0 image.
+`WithContainerImage` and the CLI's `--image` select another image.
+Unset `SPANNER_EMULATOR_HOST` so the client uses the selected runtime.
+
+Select PostgreSQL with `WithDatabaseDialect` and supply schema statements with
+`WithSetupDDLs`. The backend applies PostgreSQL DDL after creating the database.
+Run the opt-in integration tests with
+
+```sh
+SPANEMUBOOST_ENABLE_SPANBOLT_TESTS=1 go test -run '^TestSpanBolt' ./...
+```
+
 ### Spanner Omni (experimental)
 
 Omni defaults to [`DefaultOmniImage`](https://pkg.go.dev/github.com/apstndb/spanemuboost#DefaultOmniImage).

@@ -1,10 +1,10 @@
 // Package spanemuboost starts Cloud Spanner Emulator and experimental Spanner
-// Omni runtimes for tests, then bootstraps instances, databases, schema, and
-// Spanner clients.
+// Omni and SpanBolt runtimes for tests. It bootstraps instances, databases,
+// schema, and Spanner clients.
 //
 // The emulator path is the default and stable path. Use
 // [SetupEmulatorWithClients] for simple tests. For many independent cases
-// against either backend, share one runtime with [NewLazyRuntime] and create one
+// against any backend, share one runtime with [NewLazyRuntime] and create one
 // database per case with [WithRandomDatabaseID].
 //
 // The Omni path uses [BackendOmni] through the backend-neutral APIs such as
@@ -35,6 +35,18 @@
 // multiplexed sessions. MinOpened and MaxOpened no longer size a session pool,
 // including for temporary bootstrap clients and downstream production clients.
 //
+// # Startup readiness
+//
+// Startup readiness for owned containers defaults to each backend's port and
+// startup log check (with a 60s startup deadline on Emulator and SpanBolt, and
+// 5m on Omni). Use [WithReadinessLog] (or --ready-log in spanemuboost serve)
+// to replace the startup log marker with a literal, non-blank substring. Use
+// [WithListInstancesReadiness] (or --readiness=api in spanemuboost serve) to
+// wait for a read-only ListInstances RPC (page size 1) over the published gRPC
+// endpoint before database bootstrap instead of matching a log line. The RPC
+// establishes admin endpoint readiness. The two options are mutually
+// exclusive. Attaching to an existing endpoint performs no startup check.
+//
 // # Omni image selection
 //
 // [BackendOmni] defaults to [DefaultOmniImage]. Use
@@ -63,6 +75,12 @@
 // [WithContainerCustomizers] can override container commands when needed.
 // Image selection affects new containers only; attached endpoints and reopened
 // clients are unchanged.
+//
+// # SpanBolt (experimental)
+//
+// [BackendSpanBolt] defaults to [DefaultSpanBoltImage]. Use
+// [WithContainerImage] or serve spanbolt --image IMAGE to select another
+// image. Unset SPANNER_EMULATOR_HOST before selecting SpanBolt.
 //
 // [Spanner Omni Go guide]: https://docs.cloud.google.com/spanner-omni/go
 package spanemuboost

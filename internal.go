@@ -18,6 +18,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/testcontainers/testcontainers-go"
 	tcspanner "github.com/testcontainers/testcontainers-go/modules/gcloud/spanner"
+	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/api/option"
 	"google.golang.org/api/option/internaloption"
 	"google.golang.org/grpc"
@@ -33,14 +34,31 @@ type createdSchemaResources struct {
 
 const rollbackTimeout = 30 * time.Second
 
+// DefaultSpanBoltImage pins a multi-platform SpanBolt image independently of the
+// generated Emulator and Omni image registry.
+const DefaultSpanBoltImage = "ghcr.io/strise/spanbolt:0.7.0@sha256:1b5c42c1558fee9179a664ccd69ccbb8bab4b28378759daf7497727aaa961644"
+
 func newEmulator(ctx context.Context, opts *emulatorOptions) (container *tcspanner.Container, teardown func(), err error) {
-	gatewayCmd := append([]string{"./gateway_main", "--hostname", "0.0.0.0"}, opts.gatewayFlags...)
-	containerCustomizers := []testcontainers.ContainerCustomizer{
-		tcspanner.WithProjectID(opts.projectID),
-		testcontainers.WithConfigModifier(func(config *dcontainer.Config) {
-			config.Cmd = gatewayCmd
-		}),
+	cmd := append([]string{"./gateway_main", "--hostname", "0.0.0.0"}, opts.gatewayFlags...)
+	containerCustomizers := []testcontainers.ContainerCustomizer{tcspanner.WithProjectID(opts.projectID)}
+	port, marker := "9010/tcp", "Cloud Spanner emulator running"
+	if opts.backend == BackendSpanBolt {
+		// SpanBolt is distroless, so check its published port from the host.
+		cmd = []string{"--host-port", "0.0.0.0:9010"}
+		marker = "spanbolt: Cloud Spanner emulator running"
 	}
+	if opts.backend == BackendSpanBolt || opts.listInstancesReadiness || opts.readinessLog != "" {
+		portWait := wait.ForListeningPort(port)
+		if opts.backend == BackendSpanBolt || opts.listInstancesReadiness {
+			portWait.SkipInternalCheck()
+		}
+		containerCustomizers = append(containerCustomizers, testcontainers.WithWaitStrategy(
+			portWait, opts.startupProbe(port, marker),
+		))
+	}
+	containerCustomizers = append(containerCustomizers, testcontainers.WithConfigModifier(func(config *dcontainer.Config) {
+		config.Cmd = cmd
+	}))
 	containerCustomizers = append(containerCustomizers, opts.containerCustomizers...)
 
 	container, err = tcspanner.Run(ctx,
@@ -198,7 +216,13 @@ func bootstrapInstance(ctx context.Context, opts *emulatorOptions, instanceCli *
 // It reports whether this call created the database.
 func bootstrapDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (bool, error) {
 	if !opts.disableCreateDatabase {
-		return createDatabase(ctx, opts, dbCli)
+		created, err := createDatabase(ctx, opts, dbCli)
+		if err == nil && created && spanBoltSeparatesSetupDDL(opts) && opts.hasSetupDDLWork() {
+			// Return created=true on DDL failure so the caller can roll
+			// back this database without touching any existing database.
+			return true, updateDDLs(ctx, opts, dbCli)
+		}
+		return created, err
 	}
 	if opts.hasSetupDDLWork() {
 		return false, updateDDLs(ctx, opts, dbCli)
@@ -322,14 +346,22 @@ func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.
 	return true, nil
 }
 
+// SpanBolt's PostgreSQL CreateDatabase only accepts CREATE DATABASE.
+func spanBoltSeparatesSetupDDL(opts *emulatorOptions) bool {
+	return opts.backend == BackendSpanBolt && opts.databaseDialect == databasepb.DatabaseDialect_POSTGRESQL
+}
+
 func createDatabaseRequest(opts *emulatorOptions, parent, createStmt string) *databasepb.CreateDatabaseRequest {
-	return &databasepb.CreateDatabaseRequest{
-		Parent:           parent,
-		CreateStatement:  createStmt,
-		DatabaseDialect:  opts.databaseDialect,
-		ExtraStatements:  opts.setupDDLs,
-		ProtoDescriptors: opts.setupFileDescriptorSet,
+	req := &databasepb.CreateDatabaseRequest{
+		Parent:          parent,
+		CreateStatement: createStmt,
+		DatabaseDialect: opts.databaseDialect,
 	}
+	if !spanBoltSeparatesSetupDDL(opts) {
+		req.ExtraStatements = opts.setupDDLs
+		req.ProtoDescriptors = opts.setupFileDescriptorSet
+	}
+	return req
 }
 
 func updateDatabaseDdlRequest(opts *emulatorOptions) *databasepb.UpdateDatabaseDdlRequest {
