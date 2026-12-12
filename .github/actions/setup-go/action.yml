@@ -1,0 +1,20 @@
+name: Set up Go
+description: Use the latest patch of the Go series required by go.mod
+runs:
+  using: composite
+  steps:
+    - name: Read the Go series from go.mod
+      id: series
+      shell: bash
+      run: |
+        # go-version-file would pin CI to the module's minimum patch.
+        version=$(awk '$1 == "go" { print $2 }' go.mod)
+        if [[ ! "$version" =~ ^([0-9]+[.][0-9]+)([.][0-9]+)?$ ]]; then
+          echo "Expected a Go release version in go.mod" >&2
+          exit 1
+        fi
+        echo "version=${BASH_REMATCH[1]}.x" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@v6
+      with:
+        go-version: ${{ steps.series.outputs.version }}
+        check-latest: true
