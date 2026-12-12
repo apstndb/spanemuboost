@@ -4,7 +4,7 @@ package spanemuboost
 
 // DefaultEmulatorImage is the latest known non-prerelease emulator image
 // selected by this spanemuboost version. It is not resolved at runtime.
-const DefaultEmulatorImage = "gcr.io/cloud-spanner-emulator/emulator:1.5.61"
+const DefaultEmulatorImage = "gcr.io/cloud-spanner-emulator/emulator:1.5.60"
 
 // DefaultOmniImage is the latest known non-prerelease Omni Developer image
 // selected by this spanemuboost version. It is not resolved at runtime.
