@@ -84,6 +84,13 @@ An existing branch must have a managed tip commit marker, including when no PR
 exists after an interrupted update. Manual tips or unrelated changes stop
 automation.
 
+If a newer tag drops a platform, dispatch **Runtime image updates** on main
+with `candidate_commit` set to the full SHA of a compatible commit in the
+open managed PR. This reuses the pins while merging current main, provided
+main's pins have not changed since that candidate. Normal discovery still
+runs, and the next scheduled run will consider the newest tags again.
+The resulting PR head must pass the same CI and platform checks.
+
 The publish job exchanges its OIDC identity for a repository-scoped Octo STS
 token with Contents and Pull requests write permissions. Git pushes and PR API
 requests both use that token. The resulting pull_request events start Go and
@@ -102,8 +109,13 @@ Octo STS and publishes the required image policy status for the same SHA.
 GitHub requires the branch to be current with main and enforces the status
 plus Go build-and-test, lint, Omni smoke, and Podman smoke. All five checks
 must come from GitHub Actions. Only the updater App can create or update the
-managed branch. Ordinary PRs receive the status from the trusted base workflow
-and can use manual GitHub auto-merge. Managed commits always require all of
+managed branch.
+
+After a successful Go or lint PR run, the workflow on main looks up an open
+PR by source repository, branch and commit. It only checks out main. Ordinary
+PRs, including forks, receive the policy status and can use manual GitHub
+auto-merge. Only an eligible managed PR produces a plan for the separate
+job that can request an Octo STS token. Managed commits always require all of
 the image-specific checks. To hold an update PR, make it a draft. Dispatch the
 workflow on main to re-evaluate the current update after marking it ready, or
 supply a PR number to refresh the status for a particular ordinary PR. Offline tests exercise

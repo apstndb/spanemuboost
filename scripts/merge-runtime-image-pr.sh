@@ -24,7 +24,21 @@ publish_status() {
     -f description="$2" -f target_url="$target_url" --silent
 }
 
-if [[ -n "${EVENT_PR:-}" ]]; then
+if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+  # A workflow_run can have an empty pull_requests array, especially for forks.
+  # Resolve the exact source, then recheck the live PR before writing a status.
+  [[ "${EVENT_HEAD:-}" =~ ^[a-f0-9]{40}$ && "${EVENT_REPO_ID:-}" =~ ^[1-9][0-9]*$ &&
+     -n "${EVENT_BRANCH:-}" && -n "${EVENT_OWNER:-}" ]] || skip 'missing workflow run source'
+  # The base repository's commit-to-PR lookup can omit unmerged fork commits.
+  candidates=$(gh api "repos/$repo/pulls" --method GET --paginate --slurp \
+    -f state=open -f base=main -f head="$EVENT_OWNER:$EVENT_BRANCH" -f per_page=100)
+  number=$(jq -er --argjson base "$repo_id" --argjson source "$EVENT_REPO_ID" \
+    --arg branch "$EVENT_BRANCH" --arg head "$EVENT_HEAD" '
+    add | map(select(.state=="open" and .base.repo.id==$base and .base.ref=="main"
+      and .head.repo.id==$source and .head.ref==$branch and .head.sha==$head))
+    | select(length==1) | .[0].number | select(type=="number")
+  ' <<<"$candidates") || skip 'expected one current PR for the workflow run'
+elif [[ -n "${EVENT_PR:-}" ]]; then
   number=$EVENT_PR
 else
   candidates=$(gh api "repos/$repo/pulls" --method GET --paginate --slurp \
@@ -47,7 +61,7 @@ if ! jq -e --argjson repo_id "$repo_id" --arg branch "$branch" '
   .head.repo.id==$repo_id and .head.ref==$branch
 ' <<<"$pr" >/dev/null; then
   # Ordinary PRs still satisfy the four independently required CI checks.
-  [[ $# == 0 && "$GITHUB_EVENT_NAME" != workflow_run ]] || skip 'ordinary PR'
+  [[ $# == 0 ]] || skip 'ordinary PR'
   # Commit statuses are shared by SHA. Never grant an ordinary-PR pass to
   # the same commit as an App candidate opened under another branch name.
   commit=$(gh api "repos/$repo/git/commits/$head")
@@ -58,10 +72,6 @@ if ! jq -e --argjson repo_id "$repo_id" --arg branch "$branch" '
   fi
   publish_status "$head" 'Ordinary PR; image-specific policy does not apply'
   exit 0
-fi
-# Managed PRs get their gate only from checks on CI completion or manual recheck.
-if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
-  skip 'managed PR awaits CI completion'
 fi
 plan=$(jq -ce --argjson repo_id "$repo_id" --argjson bot_id "$bot_id" --arg branch "$branch" --arg marker "$marker" '
   select(.state=="open"
