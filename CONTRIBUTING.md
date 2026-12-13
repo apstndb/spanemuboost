@@ -13,11 +13,22 @@ The daemon needs registry access for images that are absent from its cache.
 If the daemon runs in a VM, check port forwarding and the socket path when a
 container starts but the readiness probe times out.
 
-- **Docker.** Use the default socket or set `DOCKER_HOST` to the reachable
-  socket. For example, a default Colima installation can use
-  `export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"`.
-- **Rootless Podman on Linux.** With the Podman user socket active, run
-  the following in a shell dedicated to the tests.
+### Docker and Colima
+
+Use the default Docker socket or set `DOCKER_HOST` to the reachable socket.
+With the default Colima profile, point the test process at the host socket
+and Ryuk at the socket inside the VM.
+
+```sh
+export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+make emulator-smoke
+```
+
+### Rootless Podman on Linux
+
+With the Podman user socket active, run
+the following in a shell dedicated to the tests.
 
 ```sh
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/podman/podman.sock"
