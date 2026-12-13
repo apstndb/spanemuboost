@@ -122,10 +122,28 @@ func setupWithCleanup[T interface{ Close() error }](tb testing.TB, start func(co
 		}
 	})
 
+	// Record only resources acquired by this call. Emulator wrappers delegate
+	// to this helper, so the backend-neutral API emits each attribute once.
+	switch v := any(value).(type) {
+	case Runtime:
+		tb.Attr("spanemuboost.uri", v.URI())
+	case *Env:
+		recordEnvAttributes(tb, v.Clients)
+	case *RuntimeEnv:
+		recordEnvAttributes(tb, v.Clients)
+	case *Clients:
+		tb.Attr("spanemuboost.database_id", v.DatabaseID)
+	}
 	return value
 }
 
+func recordEnvAttributes(tb testing.TB, clients *Clients) {
+	tb.Attr("spanemuboost.uri", clients.URI())
+	tb.Attr("spanemuboost.database_id", clients.DatabaseID)
+}
+
 // SetupEmulator starts a Cloud Spanner Emulator and registers cleanup via [testing.TB.Cleanup].
+// It records the endpoint as the spanemuboost.uri test attribute.
 // It calls [testing.TB.Fatal] on setup error.
 // Use [RunEmulator] if you need a [context.Context] or are not in a test.
 // Note that [testing.M] does not implement [testing.TB], so use [RunEmulator] in TestMain.
@@ -149,6 +167,7 @@ func setupOmniWithClients(tb testing.TB, options ...Option) *RuntimeEnv {
 
 // SetupEmulatorWithClients starts a Cloud Spanner Emulator with clients and registers
 // cleanup via [testing.TB.Cleanup]. It calls [testing.TB.Fatal] on setup error.
+// It records the spanemuboost.uri and spanemuboost.database_id test attributes.
 // Use [RunEmulatorWithClients] if you need a [context.Context] or are not in a test.
 func SetupEmulatorWithClients(tb testing.TB, options ...Option) *Env {
 	return setupWithCleanup(tb, func(ctx context.Context) (*Env, error) {
@@ -157,7 +176,8 @@ func SetupEmulatorWithClients(tb testing.TB, options ...Option) *Env {
 }
 
 // SetupClients opens Spanner clients against an existing [RuntimeHandle] and
-// registers cleanup via [testing.TB.Cleanup]. It calls [testing.TB.Fatal] on
+// registers cleanup via [testing.TB.Cleanup]. It records the resolved database ID
+// as the spanemuboost.database_id test attribute. It calls [testing.TB.Fatal] on
 // setup error. Supported handles are [*Emulator], [*LazyRuntime],
 // [*LazyEmulator], and the [Runtime] returned by [Run] or [Setup].
 // When a lazy runtime is passed, it is started automatically on first use.
@@ -169,16 +189,7 @@ func SetupEmulatorWithClients(tb testing.TB, options ...Option) *Env {
 func SetupClients(tb testing.TB, runtime RuntimeHandle, options ...Option) *Clients {
 	tb.Helper()
 
-	clients, err := OpenClients(tb.Context(), runtime, options...)
-	if err != nil {
-		tb.Fatal(err)
-	}
-
-	tb.Cleanup(func() {
-		if err := clients.Close(); err != nil {
-			tb.Errorf("spanemuboost: failed to close clients: %v", err)
-		}
-	})
-
-	return clients
+	return setupWithCleanup(tb, func(ctx context.Context) (*Clients, error) {
+		return OpenClients(ctx, runtime, options...)
+	}, "clients")
 }
