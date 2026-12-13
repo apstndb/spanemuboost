@@ -217,10 +217,10 @@ func bootstrapInstance(ctx context.Context, opts *emulatorOptions, instanceCli *
 func bootstrapDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (bool, error) {
 	if !opts.disableCreateDatabase {
 		created, err := createDatabase(ctx, opts, dbCli)
-		if err == nil && created && spanBoltSeparatesSetupDDL(opts) && opts.hasSetupDDLWork() {
-			// Return created=true on DDL failure so the caller can roll
-			// back this database without touching any existing database.
-			return true, updateDDLs(ctx, opts, dbCli)
+		// Legacy bootstrap can reuse an existing database. Fixtures need
+		// the original collision error so they never assume ownership.
+		if !created && status.Code(err) == codes.AlreadyExists {
+			return false, nil
 		}
 		return created, err
 	}
@@ -304,10 +304,13 @@ func bootstrapWithManagedClientConfig(ctx context.Context, opts *emulatorOptions
 			return err
 		}
 	}
+	return seedDatabase(ctx, opts, clientOpts)
+}
+
+func seedDatabase(ctx context.Context, opts *emulatorOptions, clientOpts []option.ClientOption) error {
 	if len(opts.setupDMLs) == 0 {
 		return nil
 	}
-
 	clientConfig := minimalBootstrapClientConfig(*opts.clientConfig)
 	client, err := spanner.NewClientWithConfig(ctx, opts.DatabasePath(), clientConfig, slices.Concat(clientOpts, opts.clientOptionsForClient)...)
 	if err != nil {
@@ -338,10 +341,12 @@ func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.
 		return false, lockErr
 	}
 	if err != nil {
-		if status.Code(err) == codes.AlreadyExists {
-			return false, nil
-		}
 		return false, err
+	}
+	if spanBoltSeparatesSetupDDL(opts) && opts.hasSetupDDLWork() {
+		// Creation succeeded even if the separate DDL fails. The caller
+		// must still roll back the database it just created.
+		return true, updateDDLs(ctx, opts, dbCli)
 	}
 	return true, nil
 }

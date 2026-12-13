@@ -3,8 +3,8 @@
 # Keep this as an explicit test-name list rather than a compact grouped regex so
 # CI selection stays easy to audit when smoke coverage changes. Match either the
 # top-level test name or one of its subtests.
-EMULATOR_SMOKE_TEST_PATTERN = ^(TestRunEmulatorWithClients|TestSetupEmulatorAndSetupClients|TestRuntimePlatformWithStartedRuntime|TestLazyRuntimeEmulatorWithSetupClients)($$|/)
-OMNI_SMOKE_TEST_PATTERN = ^(TestRunOmniLatestLTS|TestRunOmniLegacyImages|TestRunOmni|TestRunOmniWithClients|TestOpenOmniClients|TestOpenOmniClientsReuseDefaultDatabase|TestOpenOmniClientsAllowDatabaseOverride|TestSetupClientsWithOmni|TestLazyRuntimeWithOmni|TestOpenOmniClientsRollsBackCreatedDatabaseOnFailure)($$|/)
+EMULATOR_SMOKE_TEST_PATTERN = ^(TestDatabaseFixture|TestRunEmulatorWithClients|TestSetupEmulatorAndSetupClients|TestRuntimePlatformWithStartedRuntime|TestLazyRuntimeEmulatorWithSetupClients)($$|/)
+OMNI_SMOKE_TEST_PATTERN = ^(TestDatabaseFixtureOmni|TestRunOmniLatestLTS|TestRunOmniLegacyImages|TestRunOmni|TestRunOmniWithClients|TestOpenOmniClients|TestOpenOmniClientsReuseDefaultDatabase|TestOpenOmniClientsAllowDatabaseOverride|TestSetupClientsWithOmni|TestLazyRuntimeWithOmni|TestOpenOmniClientsRollsBackCreatedDatabaseOnFailure)($$|/)
 
 test:
 	go test -v ./...
