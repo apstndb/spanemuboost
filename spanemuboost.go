@@ -48,6 +48,7 @@ type Clients struct {
 	// Pointer-backed to avoid embedding a sync.Once copylock in the exported
 	// Clients struct layout.
 	closeState *closeState
+	fixture    *fixtureChildren
 }
 
 func (c *Clients) ProjectPath() string  { return projectPath(c.ProjectID) }
@@ -81,6 +82,9 @@ func (c *Clients) Close() error {
 		return nil
 	}
 	return ensureCloseState(&c.closeState).close(func() error {
+		if c.fixture != nil {
+			defer c.fixture.remove(c.closeState)
+		}
 		var errs []error
 		if c.Client != nil {
 			c.Client.Close()

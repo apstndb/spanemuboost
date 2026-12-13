@@ -3,15 +3,42 @@
 // schema, and Spanner clients.
 //
 // The emulator path is the default and stable path. Use
-// [SetupEmulatorWithClients] for simple tests. For many independent cases
-// against any backend, share one runtime with [NewLazyRuntime] and create one
-// database per case with [WithRandomDatabaseID].
+// [SetupEmulatorWithClients] for simple tests. Use [SetupDatabase] to
+// initialize a database once and open several clients against it.
 //
 // The Omni path uses [BackendOmni] through the backend-neutral APIs such as
 // [Setup], [Run], [SetupWithClients], [RunWithClients], [OpenClients],
 // [SetupClients], and [NewLazyRuntime]. Omni support is experimental. The
 // shared-runtime pattern is especially important for Omni because each started
 // Omni runtime owns one Spanner Omni container.
+//
+// # Database fixtures
+//
+// [OpenDatabase] uses an existing instance. For tests with the Emulator,
+// start it with [EnableInstanceAutoConfigOnly]. For experimental Omni,
+// use the built-in instance. A lazy handle runs its own startup first.
+//
+//	db := spanemuboost.SetupDatabase(t, runtime, spanemuboost.DatabaseSpec{
+//		Mode: spanemuboost.TemporaryDatabase,
+//		DDLs: ddls,
+//	})
+//	first := db.SetupClients(t, nil)
+//	second := db.SetupClients(t, &config)
+//
+// A [TemporaryDatabase] is dropped on fixture close, even with a random
+// ID. A [RetainedDatabase] survives until explicitly dropped or its runtime
+// stops. Both modes require a fresh database. Use [ExistingDatabase] to
+// connect without applying setup statements or acquiring deletion rights.
+//
+// Fixtures use the same runtime endpoint for administration, seed DML and
+// data clients. They reject [WithClientOptionsForClient] because even a
+// single opaque option can change the endpoint. Pass a spanner.ClientConfig
+// to [DatabaseFixture.OpenClients] for per-client query settings.
+//
+// The test helpers register cleanup automatically. Otherwise close the
+// clients, then the fixture, then the runtime. Closing a fixture closes any
+// remaining clients it opened. Package-level [OpenClients] and [SetupClients]
+// keep their existing reuse and teardown behavior.
 //
 // # Spanner Go client version policy
 //
