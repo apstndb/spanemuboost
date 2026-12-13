@@ -12,6 +12,8 @@ It inspired by `autoConfigEmulator` of:
 This package doesn't have functionality of splitting statements and stripping comments.
 Consider to use [memefish](https://github.com/cloudspannerecosystem/memefish) or helper packages.
 
+See [Running the tests](CONTRIBUTING.md) for Docker and Podman setup and the optional test suites.
+
 ## Examples
 
 ### Quick start
@@ -138,7 +140,7 @@ runtime with `NewLazyRuntime(BackendOmni, ...)` when many cases are involved.
 | Host and container prerequisites | Review the [Spanner Omni software requirements](https://docs.cloud.google.com/spanner-omni/system-requirements#software-requirements) before enabling Omni in local development or CI; see [Omni runtime environments](docs/omni-runtime-environments.md) for local Colima and Podman notes |
 | Guardrails | Known-invalid single-server Omni settings fail fast with human-readable errors; use `DisableBackendGuardrails()` only when testing a newer backend whose constraints may have changed |
 
-The repository's Omni integration tests are gated by `SPANEMUBOOST_ENABLE_OMNI_TESTS=1` so default test runs stay hermetic unless the environment is explicitly prepared for Omni.
+Set `SPANEMUBOOST_ENABLE_OMNI_TESTS=1` to include Omni integration tests. The default suite already uses Emulator containers.
 Keep tests that start Omni runtimes serial unless the host has enough spare
 memory for multiple Omni containers. spanemuboost does not impose a global
 runtime lock; use `go test -p=1 -parallel=1` or share a runtime with
