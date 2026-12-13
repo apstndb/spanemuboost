@@ -256,7 +256,11 @@ func TestFixtureCreation(t *testing.T) {
 	})
 	t.Run("close", func(t *testing.T) {
 		p := &fixtureProbe{}
-		db := SetupDatabase(t, p.attach(t), DatabaseSpec{Mode: TemporaryDatabase})
+		rt := p.attach(t)
+		// Provider selection belongs to runtime startup. Changing the environment
+		// after attachment must not affect fixture acquisition or cleanup.
+		t.Setenv(testcontainersProviderEnv, "unsupported")
+		db := SetupDatabase(t, rt, DatabaseSpec{Mode: TemporaryDatabase})
 		var wg sync.WaitGroup
 		for range 4 {
 			wg.Go(func() {

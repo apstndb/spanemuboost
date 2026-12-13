@@ -106,6 +106,8 @@ func exerciseAttachedFixtures(t *testing.T, rt Runtime) {
 		t.Fatal(err)
 	}
 
+	// Both the attached and started handles have finished provider selection.
+	t.Setenv(testcontainersProviderEnv, "unsupported")
 	const sentinel = "fixture-retain"
 	keep := SetupDatabase(t, attached, DatabaseSpec{
 		Mode: RetainedDatabase, ID: sentinel,

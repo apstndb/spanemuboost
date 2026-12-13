@@ -131,6 +131,9 @@ func fixtureOptions(rt runtimeInstance, opts *emulatorOptions) (*emulatorOptions
 	if len(source.clientOptionsForClient) != 0 {
 		return nil, errors.New("spanemuboost: database fixtures do not support WithClientOptionsForClient, which can override the runtime endpoint")
 	}
+	// The provider is already resolved. Keep backend validation below
+	// without consulting launch-time environment settings a second time.
+	opts.containerProviderSet = true
 	opts.backend = backendForRuntime(rt)
 	opts.projectID, opts.instanceID = source.projectID, source.instanceID
 	opts.clientConfig = source.clientConfig
