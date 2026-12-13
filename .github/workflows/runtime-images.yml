@@ -66,9 +66,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
+      - uses: ./.github/actions/setup-go
       - uses: jdx/mise-action@v5
         with:
           version: 2026.11.7
