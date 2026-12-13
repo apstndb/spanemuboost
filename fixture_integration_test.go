@@ -9,15 +9,14 @@ import (
 
 	"cloud.google.com/go/spanner"
 	"cloud.google.com/go/spanner/admin/database/apiv1/databasepb"
+	sppb "cloud.google.com/go/spanner/apiv1/spannerpb"
 	"google.golang.org/api/option"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 func TestDatabaseFixture(t *testing.T) {
-	lazy := NewLazyRuntime(BackendEmulator, EnableInstanceAutoConfigOnly(),
-		WithClientOptionsForClient(option.WithGRPCConnectionPool(1)))
+	lazy := NewLazyRuntime(BackendEmulator, EnableInstanceAutoConfigOnly())
 	t.Cleanup(func() {
 		if err := lazy.Close(); err != nil {
 			t.Error(err)
@@ -45,8 +44,10 @@ func TestDatabaseFixture(t *testing.T) {
 	if _, err := db.OpenClients(ctx, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled client open: %v", err)
 	}
-	// The runtime fixes the transport pool at one channel. A contradictory
-	// per-client config fails after admin clients have already been opened.
+	// Inject a pool size into the private transport to force a data-client
+	// error after opening both admin clients. Session limits are ignored by
+	// newer Spanner clients and cannot reliably trigger a failure here.
+	db.state.transport = append(db.state.transport, option.WithGRPCConnectionPool(1))
 	conflict := &spanner.ClientConfig{DisableNativeMetrics: true, NumChannels: 2}
 	if bad, err := db.OpenClients(t.Context(), conflict); err == nil || bad != nil {
 		t.Fatal("expected conflicting channel counts to reject the data client")
@@ -155,29 +156,72 @@ func TestDatabaseFixtureRollback(t *testing.T) {
 		}
 		assertFixtureMissing(t, rt, spec.ID)
 	}
+}
 
-	// Cancel during a data RPC, after confirmed creation. Rollback must
-	// get a fresh context even for retained databases.
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	ep, err := EndpointFromRuntime(rt)
+// Identical resource paths on two endpoints make path equality insufficient.
+// Read the actual rows before and after closing the fixture.
+func TestDatabaseFixtureEndpoint(t *testing.T) {
+	a := SetupEmulator(t, EnableInstanceAutoConfigOnly())
+	b := SetupEmulator(t, EnableInstanceAutoConfigOnly())
+	ep, err := EndpointFromRuntime(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	attached, err := NewAttachedRuntime(ep, WithClientOptionsForClient(option.WithGRPCDialOption(
-		grpc.WithChainUnaryInterceptor(func(context.Context, string, any, any, *grpc.ClientConn, grpc.UnaryInvoker, ...grpc.CallOption) error {
-			cancel()
-			return status.Error(codes.Canceled, "canceled during seed")
-		}))))
+	spec := DatabaseSpec{Mode: TemporaryDatabase, ID: "same-path",
+		DDLs: []string{"CREATE TABLE markers (id INT64 NOT NULL) PRIMARY KEY (id)"},
+		DMLs: []spanner.Statement{spanner.NewStatement("INSERT INTO markers (id) VALUES (202)")}}
+	other := SetupDatabase(t, b, spec)
+	control := other.SetupClients(t, nil)
+	overridden, err := NewAttachedRuntime(ep, WithClientOptionsForClient(option.WithEndpoint("passthrough:///"+b.URI())))
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := DatabaseSpec{Mode: RetainedDatabase, ID: "cancel-seed", DMLs: []spanner.Statement{spanner.NewStatement("DELETE FROM missing WHERE TRUE")}}
-	_, err = OpenDatabase(ctx, attached, spec)
-	if ctx.Err() == nil || err == nil || !strings.Contains(err.Error(), "seed database") {
-		t.Fatalf("expected canceled seed, got %v", err)
+	spec.DMLs = []spanner.Statement{spanner.NewStatement("INSERT INTO markers (id) VALUES (101)")}
+	if db, err := OpenDatabase(t.Context(), overridden, spec); db != nil || err == nil || !strings.Contains(err.Error(), "WithClientOptionsForClient") {
+		t.Fatalf("expected endpoint override rejection, got %v", err)
 	}
-	assertFixtureMissing(t, rt, spec.ID)
+	assertFixtureMissing(t, a, spec.ID)
+	t.Setenv("SPANNER_EMULATOR_HOST", b.URI())
+	attached, err := NewAttachedRuntime(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := SetupDatabase(t, attached, spec)
+	if db.DatabasePath() != other.DatabasePath() {
+		t.Fatal("expected identical paths")
+	}
+	check := func(c *Clients, want int64) {
+		t.Helper()
+		rows := c.Client.Single().Query(t.Context(), spanner.NewStatement("SELECT id FROM markers"))
+		defer rows.Stop()
+		var ids []int64
+		err := rows.Do(func(row *spanner.Row) error {
+			var id int64
+			if err := row.Column(0, &id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+			return nil
+		})
+		if err != nil || len(ids) != 1 || ids[0] != want {
+			t.Fatalf("markers = %v, %v, want [%d]", ids, err, want)
+		}
+	}
+	first := db.SetupClients(t, nil)
+	second := db.SetupClients(t, &spanner.ClientConfig{DisableNativeMetrics: true,
+		QueryOptions: spanner.QueryOptions{Options: &sppb.ExecuteSqlRequest_QueryOptions{OptimizerVersion: "latest"}}})
+	check(first, 101)
+	check(second, 101)
+	second.DatabaseID = "mutated"
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	first.DatabaseID = "mutated"
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertFixtureMissing(t, a, spec.ID)
+	check(control, 202)
 }
 
 func TestDatabaseFixtureProto(t *testing.T) {

@@ -3,6 +3,7 @@ module github.com/apstndb/spanemuboost
 go 1.26.0
 
 require (
+	cloud.google.com/go/longrunning v0.6.7
 	cloud.google.com/go/spanner v1.82.0
 	github.com/docker/go-connections v0.6.0
 	github.com/google/go-cmp v0.7.0
@@ -24,7 +25,6 @@ require (
 	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	cloud.google.com/go/iam v1.5.2 // indirect
-	cloud.google.com/go/longrunning v0.6.7 // indirect
 	cloud.google.com/go/monitoring v1.24.2 // indirect
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20250102033503-faa5f7b0171c // indirect

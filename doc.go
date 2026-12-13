@@ -30,6 +30,11 @@
 // stops. Both modes require a fresh database. Use [ExistingDatabase] to
 // connect without applying setup statements or acquiring deletion rights.
 //
+// Fixtures use the same runtime endpoint for administration, seed DML and
+// data clients. They reject [WithClientOptionsForClient] because even a
+// single opaque option can change the endpoint. Pass a spanner.ClientConfig
+// to [DatabaseFixture.OpenClients] for per-client query settings.
+//
 // The test helpers register cleanup automatically. Otherwise close the
 // clients, then the fixture, then the runtime. Closing a fixture closes any
 // remaining clients it opened. Package-level [OpenClients] and [SetupClients]

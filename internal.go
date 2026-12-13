@@ -216,13 +216,13 @@ func bootstrapInstance(ctx context.Context, opts *emulatorOptions, instanceCli *
 // It reports whether this call created the database.
 func bootstrapDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (bool, error) {
 	if !opts.disableCreateDatabase {
-		created, err := createDatabase(ctx, opts, dbCli)
+		result, err := createDatabase(ctx, opts, dbCli)
 		// Legacy bootstrap can reuse an existing database. Fixtures need
 		// the original collision error so they never assume ownership.
-		if !created && status.Code(err) == codes.AlreadyExists {
+		if !result.created && status.Code(err) == codes.AlreadyExists {
 			return false, nil
 		}
-		return created, err
+		return result.created, err
 	}
 	if opts.hasSetupDDLWork() {
 		return false, updateDDLs(ctx, opts, dbCli)
@@ -321,7 +321,13 @@ func seedDatabase(ctx context.Context, opts *emulatorOptions, clientOpts []optio
 	return executeDMLsWithClient(ctx, opts, client)
 }
 
-func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (bool, error) {
+type databaseCreation struct {
+	submitted bool
+	operation string
+	created   bool
+}
+
+func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (databaseCreation, error) {
 	var createStmt string
 	if opts.databaseDialect != databasepb.DatabaseDialect_POSTGRESQL {
 		createStmt = fmt.Sprintf("CREATE DATABASE `%v`", opts.databaseID)
@@ -329,26 +335,34 @@ func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.
 		createStmt = fmt.Sprintf(`CREATE DATABASE "%s"`, strings.ReplaceAll(opts.databaseID, `"`, `""`))
 	}
 	instancePath := opts.InstancePath()
+	var result databaseCreation
 	var err error
 	if lockErr := withInstanceAdminLock(ctx, instancePath, func() {
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		// Once the RPC starts a transport error cannot rule out creation.
+		result.submitted = true
 		createDBOp, createErr := dbCli.CreateDatabase(ctx, createDatabaseRequest(opts, instancePath, createStmt))
 		if createErr != nil {
 			err = createErr
 			return
 		}
+		result.operation = createDBOp.Name()
 		_, err = createDBOp.Wait(ctx)
 	}); lockErr != nil {
-		return false, lockErr
+		return result, lockErr
 	}
 	if err != nil {
-		return false, err
+		return result, err
 	}
+	result.created = true
 	if spanBoltSeparatesSetupDDL(opts) && opts.hasSetupDDLWork() {
 		// Creation succeeded even if the separate DDL fails. The caller
 		// must still roll back the database it just created.
-		return true, updateDDLs(ctx, opts, dbCli)
+		return result, updateDDLs(ctx, opts, dbCli)
 	}
-	return true, nil
+	return result, nil
 }
 
 // SpanBolt's PostgreSQL CreateDatabase only accepts CREATE DATABASE.

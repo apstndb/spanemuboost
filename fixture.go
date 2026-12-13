@@ -126,10 +126,14 @@ func fixtureOptions(rt runtimeInstance, opts *emulatorOptions) (*emulatorOptions
 	if source == nil {
 		return nil, errors.New("spanemuboost: fixture requires an initialized runtime")
 	}
+	// An opaque data-client option can redirect seeds and readers while
+	// the admin client still creates and drops databases on the original host.
+	if len(source.clientOptionsForClient) != 0 {
+		return nil, errors.New("spanemuboost: database fixtures do not support WithClientOptionsForClient, which can override the runtime endpoint")
+	}
 	opts.backend = backendForRuntime(rt)
 	opts.projectID, opts.instanceID = source.projectID, source.instanceID
 	opts.clientConfig = source.clientConfig
-	opts.clientOptionsForClient = source.clientOptionsForClient
 	opts.disableBackendGuardrails = source.disableBackendGuardrails
 	if opts.databaseDialect == 0 {
 		opts.databaseDialect = source.databaseDialect
@@ -142,6 +146,9 @@ func fixtureOptions(rt runtimeInstance, opts *emulatorOptions) (*emulatorOptions
 
 // OpenDatabase acquires a database without taking ownership of rt or its
 // instance. Lazy handles start on first use, including their own bootstrap.
+// A runtime configured with [WithClientOptionsForClient] is rejected before
+// fixture database operations, even for options such as interceptors. These
+// opaque options can redirect the data client away from the admin endpoint.
 // The spec alone controls fixture initialization and cleanup. Creation fails
 // with codes.AlreadyExists on collision. If creation cannot be confirmed,
 // the error identifies the path and no database is dropped by name.
@@ -181,12 +188,21 @@ func OpenDatabase(ctx context.Context, rt RuntimeHandle, spec DatabaseSpec) (_ *
 			return nil, fmt.Errorf("get database %s: %w", opts.DatabasePath(), err)
 		}
 	} else {
-		created, err = createDatabase(ctx, opts, admin)
+		result, err := createDatabase(ctx, opts, admin)
+		created = result.created
 		if err != nil {
-			if !created && status.Code(err) != codes.AlreadyExists {
-				return nil, fmt.Errorf("creation of %s not confirmed, no drop attempted: %w", opts.DatabasePath(), err)
+			path := opts.DatabasePath()
+			if result.operation != "" {
+				path += " (operation " + result.operation + ")"
 			}
-			return nil, fmt.Errorf("initialize database %s: %w", opts.DatabasePath(), err)
+			switch {
+			case !result.submitted:
+				return nil, fmt.Errorf("creation of %s not submitted: %w", path, err)
+			case !created && status.Code(err) != codes.AlreadyExists:
+				return nil, fmt.Errorf("creation of %s not confirmed, no drop attempted: %w", path, err)
+			default:
+				return nil, fmt.Errorf("initialize database %s: %w", path, err)
+			}
 		}
 		if err := seedDatabase(ctx, opts, transport); err != nil {
 			return nil, fmt.Errorf("seed database %s: %w", opts.DatabasePath(), err)
@@ -199,7 +215,6 @@ func OpenDatabase(ctx context.Context, rt RuntimeHandle, spec DatabaseSpec) (_ *
 	// each OpenClients call from repeating any schema operations.
 	base := inheritedRuntimeOptions(opts)
 	base.disableBackendGuardrails = opts.disableBackendGuardrails
-	base.clientOptionsForClient = opts.clientOptionsForClient
 	return &DatabaseFixture{state: &databaseFixtureState{
 		opts: base, uri: r.URI(), transport: transport, admin: admin,
 		drop: created && spec.Mode == TemporaryDatabase,
@@ -225,8 +240,9 @@ func (db *DatabaseFixture) DatabasePath() string {
 // OpenClients opens independent clients for this database. A nil cfg uses
 // the runtime defaults. A supplied cfg replaces the data client configuration
 // subject to backend guardrails. Closing these clients leaves the DB intact.
-// Coordinate use of returned clients with Close, which can close them as soon
-// as an in-flight open finishes.
+// If fixture close starts before registration, the new clients are closed
+// and the call returns [ErrFixtureClosed]. Coordinate use of registered
+// clients with Close, which may close them immediately after registration.
 func (db *DatabaseFixture) OpenClients(ctx context.Context, cfg *spanner.ClientConfig) (*Clients, error) {
 	if db == nil || db.state == nil || !db.state.children.begin() {
 		return nil, ErrFixtureClosed
@@ -247,8 +263,7 @@ func (db *DatabaseFixture) OpenClients(ctx context.Context, cfg *spanner.ClientC
 	if err != nil {
 		return nil, err
 	}
-	s.children.add(c)
-	return c, nil
+	return s.children.publish(c)
 }
 
 // SetupClients calls [DatabaseFixture.OpenClients] and registers client cleanup with tb.
@@ -301,8 +316,16 @@ func (f *fixtureChildren) begin() bool {
 	return true
 }
 
-func (f *fixtureChildren) add(c *Clients) {
+func (f *fixtureChildren) publish(c *Clients) (*Clients, error) {
 	f.mu.Lock()
+	if f.closing {
+		f.mu.Unlock()
+		// The open remains in the wait group until disposal finishes.
+		if err := c.Close(); err != nil {
+			return nil, errors.Join(ErrFixtureClosed, err)
+		}
+		return nil, ErrFixtureClosed
+	}
 	defer f.mu.Unlock()
 	if f.live == nil {
 		f.live = make(map[*closeState]*Clients)
@@ -310,6 +333,7 @@ func (f *fixtureChildren) add(c *Clients) {
 	c.closeState = &closeState{}
 	c.fixture = f
 	f.live[c.closeState] = c
+	return c, nil
 }
 
 func (f *fixtureChildren) remove(key *closeState) {
