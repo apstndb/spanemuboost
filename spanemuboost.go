@@ -143,10 +143,9 @@ func runEmulator(ctx context.Context, backend Backend, options ...Option) (*Emul
 	}
 
 	emu := &Emulator{container: container, opts: opts}
-	emu.captureImageProvenance(ctx)
-
-	if err = bootstrap(ctx, opts, emu.ClientOptions()...); err != nil {
-		_ = emu.Close()
+	if err := opts.finishStartup(ctx, emu, func() error {
+		return bootstrap(ctx, opts, emu.ClientOptions()...)
+	}); err != nil {
 		return nil, err
 	}
 
@@ -172,7 +171,7 @@ func runEmulatorWithClients(ctx context.Context, backend Backend, options ...Opt
 	}
 
 	emu := &Emulator{container: container, opts: opts}
-	emu.captureImageProvenance(ctx)
+	_ = emu.captureImageProvenance(ctx)
 
 	clients, err := bootstrapAndCreateClients(ctx, emu, opts)
 	if err != nil {
