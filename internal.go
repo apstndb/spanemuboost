@@ -216,13 +216,13 @@ func bootstrapInstance(ctx context.Context, opts *emulatorOptions, instanceCli *
 // It reports whether this call created the database.
 func bootstrapDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (bool, error) {
 	if !opts.disableCreateDatabase {
-		created, err := createDatabase(ctx, opts, dbCli)
-		if err == nil && created && spanBoltSeparatesSetupDDL(opts) && opts.hasSetupDDLWork() {
-			// Return created=true on DDL failure so the caller can roll
-			// back this database without touching any existing database.
-			return true, updateDDLs(ctx, opts, dbCli)
+		result, err := createDatabase(ctx, opts, dbCli)
+		// Legacy bootstrap can reuse an existing database. Fixtures need
+		// the original collision error so they never assume ownership.
+		if !result.created && status.Code(err) == codes.AlreadyExists {
+			return false, nil
 		}
-		return created, err
+		return result.created, err
 	}
 	if opts.hasSetupDDLWork() {
 		return false, updateDDLs(ctx, opts, dbCli)
@@ -304,10 +304,13 @@ func bootstrapWithManagedClientConfig(ctx context.Context, opts *emulatorOptions
 			return err
 		}
 	}
+	return seedDatabase(ctx, opts, clientOpts)
+}
+
+func seedDatabase(ctx context.Context, opts *emulatorOptions, clientOpts []option.ClientOption) error {
 	if len(opts.setupDMLs) == 0 {
 		return nil
 	}
-
 	clientConfig := minimalBootstrapClientConfig(*opts.clientConfig)
 	client, err := spanner.NewClientWithConfig(ctx, opts.DatabasePath(), clientConfig, slices.Concat(clientOpts, opts.clientOptionsForClient)...)
 	if err != nil {
@@ -318,7 +321,13 @@ func bootstrapWithManagedClientConfig(ctx context.Context, opts *emulatorOptions
 	return executeDMLsWithClient(ctx, opts, client)
 }
 
-func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (bool, error) {
+type databaseCreation struct {
+	submitted bool
+	operation string
+	created   bool
+}
+
+func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.DatabaseAdminClient) (databaseCreation, error) {
 	var createStmt string
 	if opts.databaseDialect != databasepb.DatabaseDialect_POSTGRESQL {
 		createStmt = fmt.Sprintf("CREATE DATABASE `%v`", opts.databaseID)
@@ -326,24 +335,34 @@ func createDatabase(ctx context.Context, opts *emulatorOptions, dbCli *database.
 		createStmt = fmt.Sprintf(`CREATE DATABASE "%s"`, strings.ReplaceAll(opts.databaseID, `"`, `""`))
 	}
 	instancePath := opts.InstancePath()
+	var result databaseCreation
 	var err error
 	if lockErr := withInstanceAdminLock(ctx, instancePath, func() {
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		// Once the RPC starts a transport error cannot rule out creation.
+		result.submitted = true
 		createDBOp, createErr := dbCli.CreateDatabase(ctx, createDatabaseRequest(opts, instancePath, createStmt))
 		if createErr != nil {
 			err = createErr
 			return
 		}
+		result.operation = createDBOp.Name()
 		_, err = createDBOp.Wait(ctx)
 	}); lockErr != nil {
-		return false, lockErr
+		return result, lockErr
 	}
 	if err != nil {
-		if status.Code(err) == codes.AlreadyExists {
-			return false, nil
-		}
-		return false, err
+		return result, err
 	}
-	return true, nil
+	result.created = true
+	if spanBoltSeparatesSetupDDL(opts) && opts.hasSetupDDLWork() {
+		// Creation succeeded even if the separate DDL fails. The caller
+		// must still roll back the database it just created.
+		return result, updateDDLs(ctx, opts, dbCli)
+	}
+	return result, nil
 }
 
 // SpanBolt's PostgreSQL CreateDatabase only accepts CREATE DATABASE.

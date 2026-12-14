@@ -242,6 +242,7 @@ func RunWithClients(ctx context.Context, backend Backend, options ...Option) (*R
 
 // Setup starts the selected backend and registers cleanup with
 // [testing.TB.Cleanup].
+// It records the endpoint as the spanemuboost.uri test attribute.
 // When backend is [BackendOmni], backend-specific behavior remains experimental
 // and each runtime owns a Spanner Omni container. Avoid combining Omni startup
 // with t.Parallel unless the host has enough memory for about 4 GiB per
@@ -266,6 +267,7 @@ func Setup(tb testing.TB, backend Backend, options ...Option) Runtime {
 
 // SetupWithClients starts the selected backend with managed clients and
 // registers cleanup with [testing.TB.Cleanup].
+// It records the spanemuboost.uri and spanemuboost.database_id test attributes.
 // When backend is [BackendOmni], backend-specific behavior remains experimental
 // and each runtime owns a Spanner Omni container. Avoid combining Omni startup
 // with t.Parallel unless the host has enough memory for about 4 GiB per
