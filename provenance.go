@@ -134,18 +134,16 @@ func (a *AttachedRuntime) imageProvenance() (ImageProvenance, error) {
 	return imageProvenanceFromEndpoint(*a.reportedProvenance), nil
 }
 
-func (e *Emulator) captureImageProvenance(ctx context.Context) {
-	if e == nil || e.container == nil || e.opts == nil {
-		return
-	}
-	e.provenance = observeContainerImage(ctx, e.container, e.opts.emulatorImage)
+func (e *Emulator) captureImageProvenance(ctx context.Context) error {
+	var err error
+	e.provenance, err = observeContainerImage(ctx, e.container, e.opts.emulatorImage)
+	return err
 }
 
-func (o *omniRuntime) captureImageProvenance(ctx context.Context) {
-	if o == nil || o.container == nil || o.opts == nil {
-		return
-	}
-	o.provenance = observeContainerImage(ctx, o.container, o.opts.emulatorImage)
+func (o *omniRuntime) captureImageProvenance(ctx context.Context) error {
+	var err error
+	o.provenance, err = observeContainerImage(ctx, o.container, o.opts.emulatorImage)
+	return err
 }
 
 // imageInspector is the inspect surface used at startup. A canceled or
@@ -154,26 +152,27 @@ type imageInspector interface {
 	Inspect(context.Context) (*dcontainer.InspectResponse, error)
 }
 
-func observeContainerImage(ctx context.Context, container imageInspector, requestedImage string) *ImageProvenance {
+func observeContainerImage(ctx context.Context, container imageInspector, requestedImage string) (*ImageProvenance, error) {
 	if container == nil {
-		return nil
+		return nil, errors.New("spanemuboost: missing inspector")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	// Bound the optional inspect, but derive that bound from the caller so
-	// startup cancellation still interrupts it. Inspect errors stay non-fatal.
+	// startup cancellation still interrupts it. Only strict profiles require
+	// a successful observation.
 	inspectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	info, err := container.Inspect(inspectCtx)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("spanemuboost: inspect image: %w", err)
 	}
 	prov, ok := imageProvenanceFromInspect(info, requestedImage, time.Now().UTC())
 	if !ok {
-		return nil
+		return nil, errors.New("spanemuboost: empty image inspection")
 	}
-	return &prov
+	return &prov, nil
 }
 
 func imageProvenanceFromInspect(info *dcontainer.InspectResponse, requestedImage string, observedAt time.Time) (ImageProvenance, bool) {

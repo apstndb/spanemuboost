@@ -40,6 +40,22 @@
 // remaining clients it opened. Package-level [OpenClients] and [SetupClients]
 // keep their existing reuse and teardown behavior.
 //
+// # Verifying an image before bootstrap
+//
+// To migrate from [Run] or [Setup], move the backend and [WithContainerImage]
+// value into a [RuntimeProfile]. Call [RuntimeProfile.Run] or
+// [RuntimeProfile.Setup] with the remaining options. Set Platform to require
+// a local OS and architecture observation. Add ManifestDigest for an exact
+// platform manifest. Keep the descriptive tag in Image for Omni. If the
+// image already pins a multi-platform index (such as [DefaultSpanBoltImage]),
+// select a per-platform reference before requiring a manifest digest.
+//
+// A tag alone selects an image. For survey records, call [RuntimeProfile.Check]
+// and require a locally observed platform and manifest before saving the result.
+// Providers that omit these fields can still run unconstrained profiles.
+// For an existing runtime, Check leaves cleanup to its owner. An attached
+// endpoint's reported metadata cannot satisfy local inspection requirements.
+//
 // # Spanner Go client version policy
 //
 // The package requires cloud.google.com/go/spanner v1.82.0 so that adding
