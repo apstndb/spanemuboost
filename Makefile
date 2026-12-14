@@ -12,8 +12,9 @@ lint:
 	golangci-lint run
 emulator-smoke:
 	go test -v -race -count=1 -shuffle=on -p=1 -parallel=1 -run '$(EMULATOR_SMOKE_TEST_PATTERN)' ./...
+# The serialized Omni matrix can approach Go's default ten-minute test timeout.
 omni-smoke:
-	SPANEMUBOOST_ENABLE_OMNI_TESTS=1 go test -v -race -count=1 -shuffle=on -p=1 -parallel=1 -run '$(OMNI_SMOKE_TEST_PATTERN)' ./...
+	SPANEMUBOOST_ENABLE_OMNI_TESTS=1 go test -v -timeout=15m -race -count=1 -shuffle=on -p=1 -parallel=1 -run '$(OMNI_SMOKE_TEST_PATTERN)' ./...
 
 image-discovery-test:
 	mise run images:test

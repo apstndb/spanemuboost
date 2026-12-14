@@ -135,12 +135,18 @@ func (a *AttachedRuntime) imageProvenance() (ImageProvenance, error) {
 }
 
 func (e *Emulator) captureImageProvenance(ctx context.Context) error {
+	if e == nil || e.container == nil || e.opts == nil {
+		return errors.New("spanemuboost: incomplete runtime for image inspection")
+	}
 	var err error
 	e.provenance, err = observeContainerImage(ctx, e.container, e.opts.emulatorImage)
 	return err
 }
 
 func (o *omniRuntime) captureImageProvenance(ctx context.Context) error {
+	if o == nil || o.container == nil || o.opts == nil {
+		return errors.New("spanemuboost: incomplete runtime for image inspection")
+	}
 	var err error
 	o.provenance, err = observeContainerImage(ctx, o.container, o.opts.emulatorImage)
 	return err

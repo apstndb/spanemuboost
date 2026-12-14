@@ -13,6 +13,19 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+func TestProfileRegistryWithHubPrefix(t *testing.T) {
+	for _, image := range []string{DefaultEmulatorImage, DefaultOmniImage, LatestLTSOmniImage, DefaultSpanBoltImage} {
+		if !backendImageRegistry(image) {
+			t.Errorf("unexpected prefix restriction for %q", image)
+		}
+	}
+	for _, image := range []string{"emulator", "org/image:tag", "docker.io/org/image", "gcr.io.example.org/other", "ghcr.io"} {
+		if backendImageRegistry(image) {
+			t.Errorf("unexpected prefix exemption for %q", image)
+		}
+	}
+}
+
 func TestProfileInvalidRequest(t *testing.T) {
 	for _, backend := range []Backend{BackendEmulator, BackendSpanBolt, BackendOmni} {
 		t.Run(string(backend), func(t *testing.T) {

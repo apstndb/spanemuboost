@@ -57,7 +57,8 @@ func newEmulator(ctx context.Context, opts *emulatorOptions) (container *tcspann
 		))
 	}
 	if opts.profile != nil {
-		// Leave ConfigModifier unset so the profile can reject late overrides.
+		// Leave ConfigModifier unset so the profile can reject late image
+		// overrides. As on Omni, a custom Cmd now owns the startup command.
 		containerCustomizers = append(containerCustomizers, testcontainers.WithCmd(cmd...))
 	} else {
 		containerCustomizers = append(containerCustomizers, testcontainers.WithConfigModifier(func(config *dcontainer.Config) {

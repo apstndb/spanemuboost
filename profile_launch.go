@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -16,8 +17,8 @@ import (
 //
 // Set the image and platform on the profile. Run rejects [WithContainerImage],
 // reuse, stopped containers, image builds, image substitution and low-level
-// container ConfigModifier callbacks. Disable the Testcontainers Hub image
-// prefix for these launches to avoid implicit registry substitution.
+// container ConfigModifier callbacks. With a Testcontainers Hub image prefix,
+// use a registry from the built-in backend images to avoid implicit substitution.
 // Provider, logging, readiness and bootstrap options still apply.
 func (p RuntimeProfile) Run(ctx context.Context, opts ...Option) (Runtime, error) {
 	image, err := p.launchImage()
@@ -67,10 +68,26 @@ func (p RuntimeProfile) validateRequest(req *testcontainers.GenericContainerRequ
 		return fmt.Errorf("%w: platform expected %q, got %q", ErrInvalidProfile, p.Platform, req.ImagePlatform)
 	case req.ShouldBuildImage() || len(req.ImageSubstitutors) != 0 || req.ConfigModifier != nil:
 		return fmt.Errorf("%w: image builds, substitutors and ConfigModifier are unsupported", ErrInvalidProfile)
-	case testcontainers.ReadConfig().Config.HubImageNamePrefix != "":
-		return fmt.Errorf("%w: disable the Testcontainers Hub image prefix for profile launches", ErrInvalidProfile)
+	case testcontainers.ReadConfig().Config.HubImageNamePrefix != "" && !backendImageRegistry(image):
+		return fmt.Errorf("%w: disable the Testcontainers Hub image prefix for image %q", ErrInvalidProfile, image)
 	}
 	return nil
+}
+
+// Testcontainers appends a Hub substitutor after customization. Its registry
+// detection is internal and differs from distribution/reference (even for
+// explicit docker.io names). Limit the exemption to known non-Hub registries.
+func backendImageRegistry(image string) bool {
+	registry, _, qualified := strings.Cut(image, "/")
+	if !qualified {
+		return false
+	}
+	for _, ref := range []string{DefaultEmulatorImage, DefaultOmniImage, LatestLTSOmniImage, DefaultSpanBoltImage} {
+		if strings.HasPrefix(ref, registry+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 type startupRuntime interface {
