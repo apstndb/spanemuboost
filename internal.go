@@ -56,9 +56,15 @@ func newEmulator(ctx context.Context, opts *emulatorOptions) (container *tcspann
 			portWait, opts.startupProbe(port, marker),
 		))
 	}
-	containerCustomizers = append(containerCustomizers, testcontainers.WithConfigModifier(func(config *dcontainer.Config) {
-		config.Cmd = cmd
-	}))
+	if opts.profile != nil {
+		// Leave ConfigModifier unset so the profile can reject late image
+		// overrides. As on Omni, a custom Cmd now owns the startup command.
+		containerCustomizers = append(containerCustomizers, testcontainers.WithCmd(cmd...))
+	} else {
+		containerCustomizers = append(containerCustomizers, testcontainers.WithConfigModifier(func(config *dcontainer.Config) {
+			config.Cmd = cmd
+		}))
+	}
 	containerCustomizers = append(containerCustomizers, opts.containerCustomizers...)
 
 	container, err = tcspanner.Run(ctx,

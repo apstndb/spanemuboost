@@ -17,6 +17,7 @@ import (
 )
 
 type emulatorOptions struct {
+	profile                           *RuntimeProfile
 	backend                           Backend
 	emulatorImage                     string
 	projectID, instanceID, databaseID string

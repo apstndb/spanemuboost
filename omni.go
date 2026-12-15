@@ -147,12 +147,13 @@ func runOmni(ctx context.Context, options ...Option) (Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := bootstrapOmni(ctx, omni, opts); err != nil {
-		closeErr := omni.Close()
-		if closeErr != nil {
-			return nil, errors.Join(wrapOmniBootstrapError(err), closeErr)
+	if err := opts.finishStartup(ctx, omni, func() error {
+		if err := bootstrapOmni(ctx, omni, opts); err != nil {
+			return wrapOmniBootstrapError(err)
 		}
-		return nil, wrapOmniBootstrapError(err)
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	return omni, nil
 }
@@ -167,6 +168,7 @@ func runOmniWithClients(ctx context.Context, options ...Option) (*RuntimeEnv, er
 	if err != nil {
 		return nil, err
 	}
+	_ = omni.captureImageProvenance(ctx)
 	clients, err := bootstrapAndCreateClientsWithOptions(ctx, omni.URI(), opts, omni.ClientOptions())
 	if err != nil {
 		closeErr := omni.Close()
@@ -284,12 +286,7 @@ func startOmni(ctx context.Context, opts *emulatorOptions) (*omniRuntime, error)
 
 	uri, err := container.PortEndpoint(ctx, string(omniGRPCPort), "")
 	if err != nil {
-		// Cleanup must still run if setup failed because ctx was canceled or
-		// timed out, so don't reuse the possibly-dead setup context here.
-		ctx, cancel := newCloseContext()
-		defer cancel()
-		logCloseError("terminate omni container after endpoint lookup failure", container.Terminate(ctx))
-		return nil, err
+		return nil, terminateContainerAfterStartupError(container, err)
 	}
 
 	omni := &omniRuntime{
@@ -297,7 +294,6 @@ func startOmni(ctx context.Context, opts *emulatorOptions) (*omniRuntime, error)
 		opts:      opts,
 		uri:       uri,
 	}
-	omni.captureImageProvenance(ctx)
 	return omni, nil
 }
 

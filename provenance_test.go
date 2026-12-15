@@ -35,30 +35,30 @@ func TestObserveContainerImageHonorsCallerContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		start := time.Now()
-		got := observeContainerImage(ctx, fakeImageInspector{blockUntilDone: true}, "example:tag")
+		got, err := observeContainerImage(ctx, fakeImageInspector{blockUntilDone: true}, "example:tag")
 		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 			t.Fatalf("canceled inspect took %s, want well under the 10s cap", elapsed)
 		}
-		if got != nil {
-			t.Fatalf("provenance = %#v, want nil", got)
+		if got != nil || err == nil {
+			t.Fatalf("provenance = %#v, err = %v, want nil and an error", got, err)
 		}
 	})
 	t.Run("short deadline", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		start := time.Now()
-		got := observeContainerImage(ctx, fakeImageInspector{blockUntilDone: true}, "example:tag")
+		got, err := observeContainerImage(ctx, fakeImageInspector{blockUntilDone: true}, "example:tag")
 		if elapsed := time.Since(start); elapsed > time.Second {
 			t.Fatalf("short-deadline inspect took %s, want about 50ms", elapsed)
 		}
-		if got != nil {
-			t.Fatalf("provenance = %#v, want nil", got)
+		if got != nil || err == nil {
+			t.Fatalf("provenance = %#v, err = %v, want nil and an error", got, err)
 		}
 	})
 	t.Run("inspect failure", func(t *testing.T) {
-		got := observeContainerImage(context.Background(), fakeImageInspector{err: errors.New("inspect failed")}, "example:tag")
-		if got != nil {
-			t.Fatalf("provenance = %#v, want nil after inspect failure", got)
+		got, err := observeContainerImage(context.Background(), fakeImageInspector{err: errors.New("inspect failed")}, "example:tag")
+		if got != nil || err == nil {
+			t.Fatalf("provenance = %#v, err = %v, want nil and an error", got, err)
 		}
 	})
 }
