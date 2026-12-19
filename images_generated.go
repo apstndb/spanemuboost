@@ -9,9 +9,9 @@ const DefaultEmulatorImage = "gcr.io/cloud-spanner-emulator/emulator:1.5.62"
 // DefaultOmniImage is the latest known non-prerelease Omni Developer image
 // selected by this spanemuboost version. It is not resolved at runtime.
 // Omni integration remains experimental.
-const DefaultOmniImage = "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r6.2"
+const DefaultOmniImage = "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r6.3"
 
 // LatestLTSOmniImage is the latest known Omni Developer LTS image selected
 // by this spanemuboost version. Use WithContainerImage(LatestLTSOmniImage)
 // to select it instead of DefaultOmniImage. It is not resolved at runtime.
-const LatestLTSOmniImage = "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.4"
+const LatestLTSOmniImage = "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.5"
