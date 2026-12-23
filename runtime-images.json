@@ -1,5 +1,5 @@
 {
-  "DefaultEmulatorImage": "gcr.io/cloud-spanner-emulator/emulator:1.5.62",
+  "DefaultEmulatorImage": "gcr.io/cloud-spanner-emulator/emulator:1.5.63",
   "DefaultOmniImage": "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r6.3",
   "LatestLTSOmniImage": "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.5"
 }
