@@ -277,6 +277,16 @@ func probeEmulatorCPU(t *testing.T, backend Backend) {
 		t.Skip("the container engine does not advertise Linux CPU quotas")
 	}
 
+	// A compatibility socket can expose Podman as /var/run/docker.sock.
+	// Only exercise live updates when the engine identifies itself as Docker.
+	version, err := cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(version.Platform.Name), "docker") {
+		t.Skipf("live CPU updates are tested on Docker, got %q", version.Platform.Name)
+	}
+
 	// Exercise both constructors that return an Emulator.
 	bind := WithContainerCustomizers(testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 		h.PortBindings = network.PortMap{}
