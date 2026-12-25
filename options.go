@@ -42,6 +42,7 @@ type emulatorOptions struct {
 	clientConfig           *spanner.ClientConfig // nil until finalizeOptions; guaranteed non-nil after
 	containerCustomizers   []testcontainers.ContainerCustomizer
 	containerProviderSet   bool
+	omniSingleZone         bool
 	readinessLog           string
 	listInstancesReadiness bool
 	clientOptionsForClient []option.ClientOption
@@ -549,6 +550,9 @@ func applyOptions(options ...Option) (*emulatorOptions, error) {
 }
 
 func finalizeOptions(opts *emulatorOptions) (*emulatorOptions, error) {
+	if opts.omniSingleZone {
+		return nil, fmt.Errorf("spanemuboost: WithOmniSingleZone requires BackendOmni")
+	}
 	if err := opts.validateReadinessOptions(); err != nil {
 		return nil, err
 	}

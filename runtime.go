@@ -22,7 +22,8 @@ const (
 	// BackendOmni starts the experimental Spanner Omni backend.
 	// Backend-specific behavior for Omni may change before v1.
 	//
-	// Each started Omni runtime owns one Spanner Omni container. Plan for roughly
+	// Each Omni server uses its own container. A [WithOmniSingleZone] root
+	// also owns the server added by [AddOmniNonRoot]. Plan for roughly
 	// 4 GiB of memory per concurrently running Omni container, and keep tests
 	// that start Omni runtimes serial unless the host has enough spare memory.
 	// spanemuboost does not serialize Omni runtime lifetimes globally because

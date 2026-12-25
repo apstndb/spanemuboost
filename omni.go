@@ -47,6 +47,8 @@ func defaultOmniStartArgs(image string) []string {
 var omniGRPCPort = nat.Port("15000/tcp")
 
 type omniRuntime struct {
+	zone      *omniZone // only the root owns the deployment
+	borrowed  bool      // a non-root server lives until the root closes
 	container testcontainers.Container
 	opts      *emulatorOptions
 	uri       string
@@ -108,8 +110,15 @@ func finalizeManagedOmniClientConfig(config *spanner.ClientConfig, disableBacken
 	return &cfg
 }
 
-// Close terminates the Omni container.
+// Close terminates the server and any zone resources that it owns.
 func (o *omniRuntime) Close() error {
+	if o != nil && o.borrowed {
+		return nil
+	}
+	return o.closeOwned()
+}
+
+func (o *omniRuntime) closeOwned() error {
 	if o == nil {
 		return nil
 	}
@@ -120,16 +129,19 @@ func (o *omniRuntime) Close() error {
 		if o.container == nil {
 			return nil
 		}
+		if o.zone != nil {
+			return o.zone.close(o.container)
+		}
 		ctx, cancel := newCloseContext()
 		defer cancel()
 		return o.container.Terminate(ctx)
 	})
 }
 
-// ProjectID returns the fixed project ID used by the single-server Omni deployment.
+// ProjectID returns the project ID used by the Omni deployment.
 func (o *omniRuntime) ProjectID() string { return o.opts.projectID }
 
-// InstanceID returns the fixed instance ID used by the single-server Omni deployment.
+// InstanceID returns the instance ID used by the Omni deployment.
 func (o *omniRuntime) InstanceID() string { return o.opts.instanceID }
 
 // DatabaseID returns the configured database ID.
@@ -217,10 +229,20 @@ func applyOmniOptionsWithBase(base *emulatorOptions, options ...Option) (*emulat
 			return nil, err
 		}
 	}
+	if opts.omniSingleZone {
+		return nil, errors.New("spanemuboost: WithOmniSingleZone requires a new owned Omni runtime")
+	}
 	return finalizeOmniOptions(&opts)
 }
 
 func finalizeOmniOptions(opts *emulatorOptions) (*emulatorOptions, error) {
+	deployment := "Spanner Omni single-server"
+	if opts.omniSingleZone {
+		deployment = "Spanner Omni single-zone"
+		if opts.readinessLog != "" {
+			return nil, errors.New("spanemuboost: WithReadinessLog is incompatible with WithOmniSingleZone readiness checks")
+		}
+	}
 	if err := opts.validateReadinessOptions(); err != nil {
 		return nil, err
 	}
@@ -232,24 +254,24 @@ func finalizeOmniOptions(opts *emulatorOptions) (*emulatorOptions, error) {
 	}
 	if opts.randomProjectID {
 		if !opts.disableBackendGuardrails {
-			return nil, omniGuardrailError("WithRandomProjectID() is unsupported for Spanner Omni single-server because the deployment uses a fixed project", "use the built-in default project, or DisableBackendGuardrails() to bypass this validation")
+			return nil, omniGuardrailError("WithRandomProjectID() is unsupported for "+deployment+" because the deployment uses a fixed project", "use the built-in default project, or DisableBackendGuardrails() to bypass this validation")
 		}
 		opts.projectID = generateRandomID()
 	}
 	if opts.randomInstanceID {
 		if !opts.disableBackendGuardrails {
-			return nil, omniGuardrailError("WithRandomInstanceID() is unsupported for Spanner Omni single-server because the deployment uses a fixed instance", "use the built-in default instance, or DisableBackendGuardrails() to bypass this validation")
+			return nil, omniGuardrailError("WithRandomInstanceID() is unsupported for "+deployment+" because the deployment uses a fixed instance", "use the built-in default instance, or DisableBackendGuardrails() to bypass this validation")
 		}
 		opts.instanceID = generateRandomID()
 	}
 	if !opts.disableBackendGuardrails && opts.projectID != "" && opts.projectID != defaultOmniProjectID {
-		return nil, omniGuardrailError(fmt.Sprintf("WithProjectID(%q) is unsupported for Spanner Omni single-server; only %q is known to work", opts.projectID, defaultOmniProjectID), "use the built-in default project, or DisableBackendGuardrails() to bypass this validation")
+		return nil, omniGuardrailError(fmt.Sprintf("WithProjectID(%q) is unsupported for %s; only %q is known to work", opts.projectID, deployment, defaultOmniProjectID), "use the built-in default project, or DisableBackendGuardrails() to bypass this validation")
 	}
 	if !opts.disableBackendGuardrails && opts.instanceID != "" && opts.instanceID != defaultOmniInstanceID {
-		return nil, omniGuardrailError(fmt.Sprintf("WithInstanceID(%q) is unsupported for Spanner Omni single-server; only %q is known to work", opts.instanceID, defaultOmniInstanceID), "use the built-in default instance, or DisableBackendGuardrails() to bypass this validation")
+		return nil, omniGuardrailError(fmt.Sprintf("WithInstanceID(%q) is unsupported for %s; only %q is known to work", opts.instanceID, deployment, defaultOmniInstanceID), "use the built-in default instance, or DisableBackendGuardrails() to bypass this validation")
 	}
 	if !opts.disableCreateInstance && !opts.disableBackendGuardrails {
-		return nil, omniGuardrailError("instance auto-configuration is unsupported for Spanner Omni single-server because the built-in default instance cannot be created, updated, or deleted", "use the default behavior or EnableDatabaseAutoConfigOnly(), or DisableBackendGuardrails() to bypass this validation")
+		return nil, omniGuardrailError("instance auto-configuration is unsupported for "+deployment+" because the built-in default instance cannot be created, updated, or deleted", "use the default behavior or EnableDatabaseAutoConfigOnly(), or DisableBackendGuardrails() to bypass this validation")
 	}
 	if len(opts.gatewayFlags) > 0 && !opts.disableBackendGuardrails {
 		return nil, omniGuardrailError(fmt.Sprintf("emulator gateway flag options are unsupported for Spanner Omni; got %v", opts.gatewayFlags), "remove the emulator-only Option helpers (e.g. EnableFaultInjection, EnableLogRequests), or DisableBackendGuardrails() to bypass this validation")
@@ -284,6 +306,9 @@ func omniGuardrailError(problem, suggestion string) error {
 }
 
 func startOmni(ctx context.Context, opts *emulatorOptions) (*omniRuntime, error) {
+	if opts.omniSingleZone {
+		return startOmniZone(ctx, opts)
+	}
 	container, err := newOmni(ctx, opts)
 	if err != nil {
 		// Same as newEmulator: a failed GenericContainer start can still
