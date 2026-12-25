@@ -14,12 +14,19 @@ type Emulator struct {
 	container *tcspanner.Container
 	opts      *emulatorOptions
 
-	// Pointer-backed to keep exported Emulator comparable as a value.
+	// Copies share the same lifecycle and CPU control without copying locks.
 	closeState *closeState
+	cpu        *cpuControl
 
 	// provenance is the startup container observation. Nil when inspect failed.
 	// A failed observation does not fail startup.
 	provenance *ImageProvenance
+}
+
+// Initialize both guards before a caller can copy the exported handle.
+// Emulator and SpanBolt use the same underlying container type.
+func wrapEmulator(container *tcspanner.Container, opts *emulatorOptions) *Emulator {
+	return &Emulator{container: container, opts: opts, closeState: &closeState{}, cpu: &cpuControl{}}
 }
 
 func (*Emulator) spanemuboostRuntime() {}
@@ -61,6 +68,9 @@ func (e *Emulator) Close() error {
 		return nil
 	}
 	return ensureCloseState(&e.closeState).close(func() error {
+		if e.cpu != nil {
+			e.cpu.close()
+		}
 		if e.container == nil {
 			return nil
 		}
