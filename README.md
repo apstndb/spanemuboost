@@ -146,6 +146,12 @@ memory for multiple Omni containers. spanemuboost does not impose a global
 runtime lock; use `go test -p=1 -parallel=1` or share a runtime with
 `NewLazyRuntime(BackendOmni, ...)` when memory is tight.
 
+For a CPU-constrained run, call `SetOmniCPULimit(ctx, env.Runtime(), 500)`
+after setup. This experimental Docker control changes the quota in milliCPU
+without restarting the server. Zero removes the quota, as the
+[example](omni_cpu_example_test.go) does for a default launch. If you started
+the container with its own CPU limit, pass that positive value to restore it.
+
 When running through Podman and Testcontainers-Go does not auto-detect Podman
 from `DOCKER_HOST`, set `SPANEMUBOOST_TESTCONTAINERS_PROVIDER=podman` for that
 command or pass `WithContainerProvider(testcontainers.ProviderPodman)`. The
