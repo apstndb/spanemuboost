@@ -53,7 +53,7 @@ For non-test usage (e.g. embedding the emulator in an application where the `tes
 
 For many independent test or validation cases, prefer one shared backend runtime
 and one database per case. That is the recommended shape for the emulator, and
-it is even more important for Omni because each Omni runtime owns a memory-heavy
+it is even more important for Omni because each server needs its own memory-heavy
 container.
 
 Use `NewLazyRuntime` plus `SetupClients` or `OpenClients` when cases should
@@ -102,7 +102,18 @@ selects flagless arguments for tags containing 2026.r1 through r3 and GA
 arguments for other references. See [package documentation](https://pkg.go.dev/github.com/apstndb/spanemuboost#hdr-Omni_image_selection)
 for image selection and custom startup arguments.
 
-`Setup`, `Run`, `RunWithClients`, and `SetupWithClients` with `BackendOmni` start a Spanner Omni single-server container and use the public Spanner gRPC API on port `15000` for database creation, DDL application, DML setup, and managed client creation. This path is intended for integration tests that want a real Omni runtime without depending on the emulator.
+By default, `Setup`, `Run`, `RunWithClients` and `SetupWithClients` start one
+Omni server with `BackendOmni`. They use the public Spanner gRPC API on port
+`15000` for database creation, DDL, DML setup and managed clients.
+
+For a local topology test, `WithOmniSingleZone()` starts a joinable root on
+a private Docker bridge with gRPC published on loopback. This experimental
+mode uses insecure transport. It has been tested with `2026.r4-lts.5`,
+`2026.r5.2` and `2026.r6.3` on `linux/arm64`. Other tags and `linux/amd64` are
+untested. After seeding, `AddOmniNonRoot(ctx, env.Runtime())` returns one
+borrowed endpoint. Call `OpenClients(ctx, peer)` and close the peer clients
+before closing the root. The root owns both servers and their network. The
+default single-server deployment cannot grow.
 
 ```go
 func TestOmni(t *testing.T) {
@@ -127,7 +138,7 @@ func TestOmni(t *testing.T) {
 ```
 
 For Omni, use databases as the normal isolation unit. Do not use random project
-or instance IDs for ordinary test isolation; the single-server deployment uses
+or instance IDs for ordinary test isolation; default and single-zone Omni use
 fixed project and instance IDs. Use `WithRandomDatabaseID()` and share the
 runtime with `NewLazyRuntime(BackendOmni, ...)` when many cases are involved.
 
@@ -135,10 +146,10 @@ runtime with `NewLazyRuntime(BackendOmni, ...)` when many cases are involved.
 |---|---|
 | Experimental runtime | Omni support is newer than the emulator path and should be treated as integration-test-oriented |
 | Primary endpoint | The main Spanner gRPC endpoint is `15000`; the console remains separate |
-| Resource use | Each started Omni runtime owns one Spanner Omni container; plan for roughly 4 GiB of memory per concurrently running Omni container |
+| Resource use | Plan for roughly 4 GiB per server, including the second container in a [two-server test](omni_zone_example_test.go) |
 | Recommended client config | With guardrails enabled, managed Omni clients apply `RecommendedOmniClientConfig()` (`DisableNativeMetrics` and `IsExperimentalHost`) with the v1.82.0 client. For external clients using v1.94.0 or later, see the [Omni Go guide](https://docs.cloud.google.com/spanner-omni/go) and the [package client version policy](https://pkg.go.dev/github.com/apstndb/spanemuboost#hdr-Spanner_Go_client_version_policy) |
 | Host and container prerequisites | Review the [Spanner Omni software requirements](https://docs.cloud.google.com/spanner-omni/system-requirements#software-requirements) before enabling Omni in local development or CI; see [Omni runtime environments](docs/omni-runtime-environments.md) for local Colima and Podman notes |
-| Guardrails | Known-invalid single-server Omni settings fail fast with human-readable errors; use `DisableBackendGuardrails()` only when testing a newer backend whose constraints may have changed |
+| Guardrails | Known-invalid Omni settings for the default single server or a single zone fail fast with human-readable errors; use `DisableBackendGuardrails()` only when testing a newer backend whose constraints may have changed |
 
 Set `SPANEMUBOOST_ENABLE_OMNI_TESTS=1` to include Omni integration tests. The default suite already uses Emulator containers.
 Keep tests that start Omni runtimes serial unless the host has enough spare

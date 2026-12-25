@@ -9,8 +9,10 @@
 // The Omni path uses [BackendOmni] through the backend-neutral APIs such as
 // [Setup], [Run], [SetupWithClients], [RunWithClients], [OpenClients],
 // [SetupClients], and [NewLazyRuntime]. Omni support is experimental. The
-// shared-runtime pattern is especially important for Omni because each started
-// Omni runtime owns one Spanner Omni container.
+// shared-runtime pattern is especially important for Omni because each
+// server runs in its own container. The default starts one server. A local
+// Docker runtime started with [WithOmniSingleZone] can add one non-root
+// server later with [AddOmniNonRoot].
 //
 // # Database fixtures
 //
@@ -90,6 +92,10 @@
 // establishes admin endpoint readiness. The two options are mutually
 // exclusive. Attaching to an existing endpoint performs no startup check.
 //
+// [WithOmniSingleZone] checks the deployment CLI's zone and server tables
+// and always probes ListInstances, so it cannot use [WithReadinessLog].
+// Verify a table read after seeding before timing data operations.
+//
 // # Omni image selection
 //
 // [BackendOmni] defaults to [DefaultOmniImage]. Use
@@ -97,7 +103,7 @@
 // Both constants pin versions known to this spanemuboost release; they do not
 // query the registry at runtime. Omni support remains experimental.
 //
-// Automatic image selection is the default: tags containing 2026.r1 through r3 (also spelled
+// For default single-server startup, tags containing 2026.r1 through r3 (also spelled
 // 2026-r1 through r3) use the flagless start-single-server command. The suffix
 // need not be beta, and a tag is used even when followed by a digest. All
 // other references use --listen-addresses=0.0.0.0 for container port forwarding.
