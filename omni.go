@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"cloud.google.com/go/spanner"
@@ -58,8 +57,7 @@ type omniRuntime struct {
 	// provenance is the startup container observation. Nil when inspect failed.
 	provenance *ImageProvenance
 
-	cpuMu     sync.Mutex
-	cpuClosed bool
+	cpu cpuControl
 }
 
 func (*omniRuntime) spanemuboostRuntime() {}
@@ -123,9 +121,7 @@ func (o *omniRuntime) closeOwned() error {
 		return nil
 	}
 	return o.closeState.close(func() error {
-		o.cpuMu.Lock()
-		o.cpuClosed = true
-		o.cpuMu.Unlock()
+		o.cpu.close()
 		if o.container == nil {
 			return nil
 		}

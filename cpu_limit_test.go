@@ -20,34 +20,73 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	tcspanner "github.com/testcontainers/testcontainers-go/modules/gcloud/spanner"
 )
 
-func TestSetOmniCPULimitRejectsInvalidInputs(t *testing.T) {
-	for _, runtime := range []Runtime{nil, (*omniRuntime)(nil), &omniRuntime{}, &AttachedRuntime{}, &Emulator{}} {
-		if err := SetOmniCPULimit(t.Context(), runtime, 500); err == nil {
+func TestSetCPULimitRejectsInvalidInputs(t *testing.T) {
+	for _, runtime := range []Runtime{nil, (*omniRuntime)(nil), &omniRuntime{}, &AttachedRuntime{}, (*Emulator)(nil), &Emulator{}} {
+		if err := SetCPULimit(t.Context(), runtime, 500); err == nil {
 			t.Errorf("accepted %T", runtime)
 		}
 	}
 	r := &omniRuntime{container: &testcontainers.DockerContainer{}}
 	for _, milli := range []int64{-1, math.MaxInt64} {
-		if err := SetOmniCPULimit(t.Context(), r, milli); err == nil {
+		if err := SetCPULimit(t.Context(), r, milli); err == nil {
 			t.Errorf("accepted %d milliCPU", milli)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := SetOmniCPULimit(ctx, r, 500); !errors.Is(err, context.Canceled) {
+	if err := SetCPULimit(ctx, r, 500); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled update: %v", err)
 	}
-	r.cpuMu.Lock()
-	err := SetOmniCPULimit(t.Context(), r, 500)
-	r.cpuMu.Unlock()
+	r.cpu.mu.Lock()
+	err := SetCPULimit(t.Context(), r, 500)
+	r.cpu.mu.Unlock()
 	if err == nil {
 		t.Fatal("accepted overlapping update")
 	}
-	r.cpuClosed = true
-	if err := SetOmniCPULimit(t.Context(), r, 500); err == nil || !strings.Contains(err.Error(), "closed") {
+	r.cpu.closed = true
+	if err := SetCPULimit(t.Context(), r, 500); err == nil || !strings.Contains(err.Error(), "closed") {
 		t.Fatalf("closed runtime: %v", err)
+	}
+}
+
+func TestCopiedEmulatorSharesCPULifecycle(t *testing.T) {
+	for _, backend := range []Backend{BackendEmulator, BackendSpanBolt} {
+		t.Run(string(backend), func(t *testing.T) {
+			calls := 0
+			container := &tcspanner.Container{Container: profileContainer{terminate: func(context.Context) error {
+				calls++
+				return nil
+			}}}
+			emu := wrapEmulator(container, &emulatorOptions{backend: backend})
+			other := *emu
+			if other != *emu || other.cpu == nil || other.closeState == nil {
+				t.Fatal("copied emulator lost its lifecycle")
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := SetCPULimit(ctx, &other, 500); !errors.Is(err, context.Canceled) {
+				t.Fatalf("canceled limit change: %v", err)
+			}
+			emu.cpu.mu.Lock()
+			err := SetCPULimit(t.Context(), &other, 500)
+			emu.cpu.mu.Unlock()
+			if err == nil || !strings.Contains(err.Error(), "in progress") {
+				t.Fatalf("overlapping limit change: %v", err)
+			}
+			if err := emu.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := SetCPULimit(t.Context(), &other, 500); err == nil || !strings.Contains(err.Error(), "closed") {
+				t.Fatalf("limit change through a closed copy: %v", err)
+			}
+			if err := other.Close(); err != nil || calls != 1 {
+				t.Fatalf("second close: %v, termination count: %d", err, calls)
+			}
+		})
 	}
 }
 
@@ -79,11 +118,11 @@ func (e *fakeCPUEngine) ContainerUpdate(_ context.Context, id string, opts clien
 	return client.ContainerUpdateResult{Warnings: e.warnings}, e.failUpdate
 }
 
-func runningOmniCPU(res container.Resources) container.InspectResponse {
+func runningCPU(res container.Resources) container.InspectResponse {
 	return container.InspectResponse{ID: "server", State: &container.State{Running: true}, HostConfig: &container.HostConfig{Resources: res}}
 }
 
-func TestOmniCPUUpdate(t *testing.T) {
+func TestCPUUpdate(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		current container.Resources
@@ -100,8 +139,8 @@ func TestOmniCPUUpdate(t *testing.T) {
 			tt.current.CpusetCpus = "1-2"
 			applied := tt.current
 			applied.NanoCPUs, applied.CPUQuota = tt.want.NanoCPUs, tt.want.CPUQuota
-			engine := fakeCPUEngine{before: runningOmniCPU(tt.current), after: runningOmniCPU(applied)}
-			if err := updateOmniCPU(t.Context(), &engine, "server", tt.milli); err != nil {
+			engine := fakeCPUEngine{before: runningCPU(tt.current), after: runningCPU(applied)}
+			if err := updateCPU(t.Context(), &engine, "server", tt.milli); err != nil {
 				t.Fatal(err)
 			}
 			if engine.updates != 1 || engine.inspects != 2 || !reflect.DeepEqual(engine.got, client.ContainerUpdateOptions{Resources: &tt.want}) {
@@ -111,8 +150,8 @@ func TestOmniCPUUpdate(t *testing.T) {
 	}
 }
 
-func TestOmniCPUUpdateFailures(t *testing.T) {
-	running := runningOmniCPU(container.Resources{})
+func TestCPUUpdateFailures(t *testing.T) {
+	running := runningCPU(container.Resources{})
 	for _, tt := range []struct {
 		name        string
 		before      container.InspectResponse
@@ -123,17 +162,17 @@ func TestOmniCPUUpdateFailures(t *testing.T) {
 	}{
 		{"unknown", container.InspectResponse{}, 500, nil, nil, 0},
 		{"too-small", running, 9, nil, nil, 0},
-		{"nano-too-small", runningOmniCPU(container.Resources{NanoCPUs: 1e9}), 9, nil, nil, 0},
-		{"mixed", runningOmniCPU(container.Resources{NanoCPUs: 1e9, CPUPeriod: 100000}), 500, nil, nil, 0},
-		{"rounding", runningOmniCPU(container.Resources{CPUPeriod: 10001}), 501, nil, nil, 0},
-		{"clear-nanos", runningOmniCPU(container.Resources{NanoCPUs: 1e9}), 0, nil, nil, 0},
+		{"nano-too-small", runningCPU(container.Resources{NanoCPUs: 1e9}), 9, nil, nil, 0},
+		{"mixed", runningCPU(container.Resources{NanoCPUs: 1e9, CPUPeriod: 100000}), 500, nil, nil, 0},
+		{"rounding", runningCPU(container.Resources{CPUPeriod: 10001}), 501, nil, nil, 0},
+		{"clear-nanos", runningCPU(container.Resources{NanoCPUs: 1e9}), 0, nil, nil, 0},
 		{"failed", running, 500, nil, context.DeadlineExceeded, 1},
 		{"warning", running, 500, []string{"ignored quota"}, nil, 1},
 		{"unchanged", running, 500, nil, nil, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			engine := fakeCPUEngine{before: tt.before, after: running, warnings: tt.warnings, failUpdate: tt.fail}
-			err := updateOmniCPU(t.Context(), &engine, "server", tt.milli)
+			err := updateCPU(t.Context(), &engine, "server", tt.milli)
 			if err == nil || (tt.fail != nil && !errors.Is(err, tt.fail)) || engine.updates != tt.wantUpdates {
 				t.Fatalf("err=%v, updates=%d, want failure with %d updates", err, engine.updates, tt.wantUpdates)
 			}
@@ -168,12 +207,12 @@ func (e *stalledCPUEngine) Close() error {
 	return nil
 }
 
-func TestOmniCPUUpdateIsBounded(t *testing.T) {
+func TestCPUUpdateIsBounded(t *testing.T) {
 	for _, stall := range []string{"connect", "inspect", "update"} {
 		for _, limit := range []time.Duration{0, time.Second} {
 			t.Run(fmt.Sprintf("%s/%s", stall, limit), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					ctx, want := t.Context(), omniCPUTimeout
+					ctx, want := t.Context(), cpuTimeout
 					if limit != 0 { // an earlier caller deadline still applies
 						var cancel context.CancelFunc
 						ctx, cancel = context.WithTimeout(ctx, limit)
@@ -181,9 +220,9 @@ func TestOmniCPUUpdateIsBounded(t *testing.T) {
 						want = limit
 					}
 					engine := &stalledCPUEngine{stall: stall}
-					engine.before = runningOmniCPU(container.Resources{})
+					engine.before = runningCPU(container.Resources{})
 					start := time.Now()
-					err := changeOmniCPU(ctx, func(ctx context.Context) (omniCPUEngine, error) {
+					err := changeCPU(ctx, func(ctx context.Context) (cpuEngine, error) {
 						if stall == "connect" {
 							<-ctx.Done()
 							return nil, ctx.Err()
@@ -198,6 +237,86 @@ func TestOmniCPUUpdateIsBounded(t *testing.T) {
 					}
 				})
 			})
+		}
+	}
+}
+
+func TestEmulatorCPULimit(t *testing.T) {
+	probeEmulatorCPU(t, BackendEmulator)
+}
+
+func TestSpanBoltCPULimit(t *testing.T) {
+	if os.Getenv("SPANEMUBOOST_ENABLE_SPANBOLT_TESTS") != "1" {
+		t.Skip("set SPANEMUBOOST_ENABLE_SPANBOLT_TESTS=1 to start SpanBolt")
+	}
+	probeEmulatorCPU(t, BackendSpanBolt)
+}
+
+func probeEmulatorCPU(t *testing.T, backend Backend) {
+	t.Helper()
+	t.Setenv("SPANNER_EMULATOR_HOST", "")
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(testcontainersProviderEnv)), "podman") ||
+		strings.Contains(os.Getenv("DOCKER_HOST"), "podman.sock") {
+		t.Skip("live CPU updates are tested on Docker")
+	}
+	ctx := t.Context()
+	cli, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := cli.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	server, err := cli.Info(ctx, client.InfoOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server.Info.OSType != "linux" || !server.Info.CPUCfsQuota {
+		t.Skip("the container engine does not advertise Linux CPU quotas")
+	}
+
+	// A compatibility socket can expose Podman as /var/run/docker.sock.
+	// Only exercise live updates when the engine identifies itself as Docker.
+	version, err := cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(version.Platform.Name), "docker") {
+		t.Skipf("live CPU updates are tested on Docker, got %q", version.Platform.Name)
+	}
+
+	// Exercise both constructors that return an Emulator.
+	bind := WithContainerCustomizers(testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+		h.PortBindings = network.PortMap{}
+		for _, port := range []string{"9010/tcp", "9020/tcp"} {
+			h.PortBindings[network.MustParsePort(port)] = []network.PortBinding{{HostIP: netip.MustParseAddr("127.0.0.1")}}
+		}
+	}))
+	var r *Emulator
+	if backend == BackendEmulator {
+		r = SetupEmulator(t, bind)
+	} else {
+		r = SetupWithClients(t, backend, bind).Runtime().(*Emulator)
+	}
+	before, err := r.container.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ milli, quota int64 }{{500, 50_000}, {0, -1}} {
+		if err := SetCPULimit(ctx, r, step.milli); err != nil {
+			t.Fatal(err)
+		}
+		got, err := r.container.Inspect(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != before.ID || got.State.StartedAt != before.State.StartedAt || got.RestartCount != before.RestartCount {
+			t.Fatal("the server changed during the CPU update")
+		}
+		if got.HostConfig.CPUQuota != step.quota {
+			t.Fatalf("%d milliCPU: got quota %d, want %d", step.milli, got.HostConfig.CPUQuota, step.quota)
 		}
 	}
 }
@@ -241,13 +360,13 @@ func probeOmniCPU(t *testing.T, image, mode string) {
 	}
 	steps := []int64{1000, 500, 1000, 0}
 	if mode == "docker-cpus" {
-		if err := SetOmniCPULimit(ctx, r, 0); err == nil {
+		if err := SetCPULimit(ctx, r, 0); err == nil {
 			t.Fatal("Docker does not clear a NanoCPUs limit on zero")
 		}
 		steps = []int64{500, 1000}
 	}
 	for _, milli := range steps {
-		if err := SetOmniCPULimit(ctx, r, milli); err != nil {
+		if err := SetCPULimit(ctx, r, milli); err != nil {
 			t.Fatalf("%d milliCPU: %v", milli, err)
 		}
 		info, err := r.container.Inspect(ctx)
@@ -280,7 +399,7 @@ func probeOmniCPU(t *testing.T, image, mode string) {
 	if err := env.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetOmniCPULimit(ctx, r, 1000); err == nil {
+	if err := SetCPULimit(ctx, r, 1000); err == nil {
 		t.Fatal("accepted a closed runtime")
 	}
 }

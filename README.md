@@ -76,6 +76,18 @@ database accumulation matters.
 | Many cases need explicit `context.Context` or manual client cleanup | `NewLazyRuntime(backend, ...)` + `OpenClients` | Once, on first use |
 | Eager runtime startup with multiple databases | `Run(ctx, backend, ...)` + `OpenClients` | Once, when `Run` is called |
 
+### Live CPU limits (experimental)
+
+After setup, call `SetCPULimit(ctx, env.Runtime(), 500)` to give the Emulator,
+SpanBolt or Omni half a CPU's worth of time without restarting it.
+For `SetupEmulatorWithClients`, pass `env.Emulator()`. This requires a
+container started by spanemuboost on a Linux Docker engine with live quota
+support. In a single zone, only the selected server changes.
+
+Pass zero to clear the quota on a default launch, as in the
+[example](cpu_limit_example_test.go). To restore a custom starting limit,
+pass its original positive value. Docker ignores zero for `--cpus`.
+
 ### SpanBolt (experimental)
 
 Use `spanemuboost.SetupWithClients(t, spanemuboost.BackendSpanBolt, ...)` or
@@ -156,12 +168,6 @@ Keep tests that start Omni runtimes serial unless the host has enough spare
 memory for multiple Omni containers. spanemuboost does not impose a global
 runtime lock; use `go test -p=1 -parallel=1` or share a runtime with
 `NewLazyRuntime(BackendOmni, ...)` when memory is tight.
-
-For a CPU-constrained run, call `SetOmniCPULimit(ctx, env.Runtime(), 500)`
-after setup. This experimental Docker control changes the quota in milliCPU
-without restarting the server. Zero removes the quota, as the
-[example](omni_cpu_example_test.go) does for a default launch. If you started
-the container with its own CPU limit, pass that positive value to restore it.
 
 When running through Podman and Testcontainers-Go does not auto-detect Podman
 from `DOCKER_HOST`, set `SPANEMUBOOST_TESTCONTAINERS_PROVIDER=podman` for that
@@ -260,7 +266,7 @@ and are rejected by Omni guardrails unless callers use
 container. Stop the shared runtime with `spanemuboost stop` or by stopping the
 `serve` process directly.
 
-`Run`, `RunWithClients`, `Setup`, `SetupWithClients`, `OpenClients`, `SetupClients`, `RuntimePlatform`, and `NewLazyRuntime` work across emulator and Omni. This backend-neutral API surface is the primary stable entry point; only the `BackendOmni` backend and its specific behaviors are considered experimental. Omni does not add separate exported startup or client-opening helpers.
+`Run`, `RunWithClients`, `Setup`, `SetupWithClients`, `OpenClients`, `SetupClients`, `RuntimePlatform`, and `NewLazyRuntime` work across the Emulator, SpanBolt and Omni. This backend-neutral API surface is the primary stable entry point. SpanBolt, Omni and live CPU limits remain experimental. Omni does not add separate exported startup or client-opening helpers.
 
 Use `RuntimePlatform(ctx, runtime)` when you want to surface the actual resolved container platform for a package-provided runtime handle without downcasting back to `*Emulator`. Depending on what metadata the underlying runtime exposes, that may be an `os/arch` string such as `linux/amd64`, a variant-qualified string such as `linux/arm64/v8`, or an OS-only value such as `linux`.
 

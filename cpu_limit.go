@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -13,13 +14,16 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// omniCPUTimeout bounds one limit change. [omniRuntime.Close] waits for a
+// cpuTimeout bounds one limit change. [Runtime.Close] waits for a
 // change in progress, so an unresponsive engine must not hold it indefinitely.
-const omniCPUTimeout = 30 * time.Second
+const cpuTimeout = 30 * time.Second
 
-// SetOmniCPULimit changes the CPU ceiling of one running [BackendOmni]
-// container without restarting it. Pass the [Runtime] from [Run], [Setup]
-// or [RuntimeEnv.Runtime]. Attached endpoints are not eligible.
+// SetCPULimit changes the CPU ceiling of a running [BackendEmulator],
+// [BackendSpanBolt] or [BackendOmni] container without restarting it.
+// Pass the [Runtime] from [Run], [Setup] or [RuntimeEnv.Runtime], or the
+// [*Emulator] from [RunEmulator], [SetupEmulator] or [Env.Emulator].
+// In a single zone, pass the root or the server from [AddOmniNonRoot].
+// Only the selected server changes. Attached endpoints are not eligible.
 //
 // The experimental control requires a Docker-compatible Linux engine with
 // live CPU quota support. It has been tested with Docker on linux/arm64, not
@@ -35,13 +39,24 @@ const omniCPUTimeout = 30 * time.Second
 // are preserved.
 //
 // The operation checks Docker's reported settings. A warning or a readback
-// failure can occur after an update has taken effect. One change, including
-// the connection to the engine, takes at most 30 seconds or until ctx ends.
+// failure can occur after an update has taken effect. Engine calls use a
+// 30-second timeout or the caller's earlier deadline.
 // Serialize changes per server and finish them before measuring queries.
-func SetOmniCPULimit(ctx context.Context, runtime Runtime, milliCPU int64) error {
-	o, ok := runtime.(*omniRuntime)
-	if !ok || o == nil || o.container == nil {
-		return errors.New("spanemuboost: CPU limits require a started, container-backed Omni runtime")
+func SetCPULimit(ctx context.Context, runtime Runtime, milliCPU int64) error {
+	var ctrl *cpuControl
+	var target testcontainers.Container
+	switch r := runtime.(type) {
+	case *omniRuntime:
+		if r != nil {
+			ctrl, target = &r.cpu, r.container
+		}
+	case *Emulator:
+		if r != nil && r.container != nil {
+			ctrl, target = r.cpu, r.container
+		}
+	}
+	if ctrl == nil || target == nil {
+		return errors.New("spanemuboost: CPU limits require a started, container-backed runtime")
 	}
 	if milliCPU < 0 || milliCPU > math.MaxInt64/1_000_000 {
 		return fmt.Errorf("spanemuboost: invalid CPU limit %d milliCPU", milliCPU)
@@ -49,49 +64,61 @@ func SetOmniCPULimit(ctx context.Context, runtime Runtime, milliCPU int64) error
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !o.cpuMu.TryLock() {
-		return errors.New("spanemuboost: Omni CPU limit change already in progress")
+	if !ctrl.mu.TryLock() {
+		return errors.New("spanemuboost: CPU limit change already in progress")
 	}
-	defer o.cpuMu.Unlock()
-	if o.cpuClosed {
-		return errors.New("spanemuboost: Omni runtime is closed")
+	defer ctrl.mu.Unlock()
+	if ctrl.closed {
+		return errors.New("spanemuboost: runtime is closed")
 	}
 
-	return changeOmniCPU(ctx, func(ctx context.Context) (omniCPUEngine, error) {
+	return changeCPU(ctx, func(ctx context.Context) (cpuEngine, error) {
 		return testcontainers.NewDockerClientWithOpts(ctx)
-	}, o.container.GetContainerID(), milliCPU)
+	}, target.GetContainerID(), milliCPU)
 }
 
-type omniCPUEngine interface {
-	omniCPUClient
+type cpuControl struct {
+	mu     sync.Mutex
+	closed bool
+}
+
+// Wait for an in-flight engine call before terminating the server.
+func (c *cpuControl) close() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+}
+
+type cpuEngine interface {
+	cpuEngineClient
 	Close() error
 }
 
-func changeOmniCPU(ctx context.Context, connect func(context.Context) (omniCPUEngine, error), id string, milliCPU int64) error {
-	ctx, cancel := context.WithTimeout(ctx, omniCPUTimeout)
+func changeCPU(ctx context.Context, connect func(context.Context) (cpuEngine, error), id string, milliCPU int64) error {
+	ctx, cancel := context.WithTimeout(ctx, cpuTimeout)
 	defer cancel()
 	cli, err := connect(ctx)
 	if err != nil {
 		return fmt.Errorf("spanemuboost: connect to container engine: %w", err)
 	}
-	err = updateOmniCPU(ctx, cli, id, milliCPU)
+	err = updateCPU(ctx, cli, id, milliCPU)
 	return errors.Join(err, cli.Close())
 }
 
-type omniCPUClient interface {
+type cpuEngineClient interface {
 	ContainerInspect(context.Context, string, client.ContainerInspectOptions) (client.ContainerInspectResult, error)
 	ContainerUpdate(context.Context, string, client.ContainerUpdateOptions) (client.ContainerUpdateResult, error)
 }
 
-func updateOmniCPU(ctx context.Context, cli omniCPUClient, id string, milliCPU int64) error {
+func updateCPU(ctx context.Context, cli cpuEngineClient, id string, milliCPU int64) error {
 	inspect := func() (*container.HostConfig, error) {
 		result, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("spanemuboost: inspect Omni CPU settings: %w", err)
+			return nil, fmt.Errorf("spanemuboost: inspect CPU settings: %w", err)
 		}
 		c := result.Container
 		if id == "" || c.ID != id || c.State == nil || !c.State.Running || c.HostConfig == nil {
-			return nil, errors.New("spanemuboost: cannot identify the running Omni container or its CPU settings")
+			return nil, errors.New("spanemuboost: cannot identify the running container or its CPU settings")
 		}
 		return c.HostConfig, nil
 	}
@@ -99,7 +126,7 @@ func updateOmniCPU(ctx context.Context, cli omniCPUClient, id string, milliCPU i
 	if err != nil {
 		return err
 	}
-	change, err := omniCPUChange(before, milliCPU)
+	change, err := cpuChange(before, milliCPU)
 	if err != nil {
 		return err
 	}
@@ -107,10 +134,10 @@ func updateOmniCPU(ctx context.Context, cli omniCPUClient, id string, milliCPU i
 	// are independent controls and may have changed since the inspection.
 	result, err := cli.ContainerUpdate(ctx, id, client.ContainerUpdateOptions{Resources: &change})
 	if err != nil {
-		return fmt.Errorf("spanemuboost: update Omni CPU limit: %w", err)
+		return fmt.Errorf("spanemuboost: update CPU limit: %w", err)
 	}
 	if len(result.Warnings) > 0 {
-		return fmt.Errorf("spanemuboost: Omni CPU update warning: %s", strings.Join(result.Warnings, ", "))
+		return fmt.Errorf("spanemuboost: CPU update warning: %s", strings.Join(result.Warnings, ", "))
 	}
 	after, err := inspect()
 	if err != nil {
@@ -123,7 +150,7 @@ func updateOmniCPU(ctx context.Context, cli omniCPUClient, id string, milliCPU i
 	return nil
 }
 
-func omniCPUChange(host *container.HostConfig, milliCPU int64) (container.Resources, error) {
+func cpuChange(host *container.HostConfig, milliCPU int64) (container.Resources, error) {
 	var change container.Resources
 	if host.NanoCPUs != 0 {
 		if milliCPU == 0 || host.CPUPeriod != 0 || host.CPUQuota != 0 {

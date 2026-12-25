@@ -125,10 +125,10 @@
 // Image selection affects new containers only; attached endpoints and reopened
 // clients are unchanged.
 //
-// # Live CPU limits on Omni (experimental)
+// # Live CPU limits (experimental)
 //
-// Call [SetOmniCPULimit] after setup to adjust one running Omni Docker
-// server without restarting it. A limit of 1000 milliCPU permits one CPU's
+// Call [SetCPULimit] after setup to adjust a running Emulator, SpanBolt or Omni
+// container on Linux Docker. A limit of 1000 milliCPU permits one CPU's
 // worth of time across the same eligible CPUs. Pass zero to clear the
 // quota on a default launch. For a container started with its own CPU limit,
 // restore the original positive value explicitly. A limit set with Docker
